@@ -23,13 +23,6 @@ module.exports = {
     experiments: {
       typedRoutes: true,
     },
-    extra: {
-      supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
-      supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
-      geminiApiKey: process.env.EXPO_PUBLIC_GEMINI_API_KEY,
-      unsplashAccessKey: process.env.EXPO_PUBLIC_UNSPLASH_ACCESS_KEY,
-      pexelsApiKey: process.env.EXPO_PUBLIC_PEXELS_API_KEY,
-    },
   },
 };
 

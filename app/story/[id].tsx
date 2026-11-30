@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -198,6 +198,7 @@ export default function StoryScreen() {
   const [error, setError] = useState('');
   const [regenLoading, setRegenLoading] = useState(false);
   const [imageError, setImageError] = useState('');
+  const [ttsError, setTtsError] = useState('');
   const [showTTSSettings, setShowTTSSettings] = useState(false);
   const [showVoicePicker, setShowVoicePicker] = useState(false);
   const [availableVoices, setAvailableVoices] = useState<Speech.Voice[]>([]);
@@ -229,6 +230,8 @@ export default function StoryScreen() {
   }, [profile, availableVoices]);
 
   const loadStory = async () => {
+    setLoading(true);
+    setError('');
     try {
       const { data, error } = await supabase
         .from('stories')
@@ -240,8 +243,8 @@ export default function StoryScreen() {
       if (!data) throw new Error('Story not found');
 
       setStory(data);
-    } catch (err: any) {
-      setError(err.message);
+    } catch {
+      setError('We couldn’t open this story. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }
@@ -306,6 +309,7 @@ export default function StoryScreen() {
 
   const handlePlay = async () => {
     if (!story) return;
+    setTtsError('');
 
     // Check if speech is paused (use service state as source of truth)
     const servicePaused = isSpeechPaused();
@@ -316,8 +320,13 @@ export default function StoryScreen() {
       console.log('[UI handlePlay] Resuming from pause - UI paused:', isPaused, 'Service paused:', servicePaused, 'Current chunk:', currentChunk);
       setIsPlaying(true);
       setIsPaused(false);
-      await resumeSpeech(); // This will resume from currentChunkIndex
-      setIsPlaying(false); // Set to false when playback completes
+      try {
+        await resumeSpeech(); // This will resume from currentChunkIndex
+      } catch {
+        setTtsError('Narration could not resume. Please try again.');
+      } finally {
+        setIsPlaying(false); // Set to false when playback completes
+      }
       return;
     }
     
@@ -351,8 +360,13 @@ export default function StoryScreen() {
 
     setIsPlaying(true);
     setIsPaused(false);
-    await speakText(story.content, preferences);
-    setIsPlaying(false);
+    try {
+      await speakText(story.content, preferences);
+    } catch {
+      setTtsError('Narration is unavailable on this device.');
+    } finally {
+      setIsPlaying(false);
+    }
   };
 
   const handlePause = () => {
@@ -363,6 +377,7 @@ export default function StoryScreen() {
 
   const handleRestart = async () => {
     if (!story) return;
+    setTtsError('');
     
     // Convert friendly voice name to system voice ID
     const systemVoiceId = ttsVoiceFriendly && availableVoices.length > 0
@@ -388,8 +403,13 @@ export default function StoryScreen() {
     };
 
     setIsPlaying(true);
-    await restartSpeech(story.content, preferences);
-    setIsPlaying(false);
+    try {
+      await restartSpeech(story.content, preferences);
+    } catch {
+      setTtsError('Narration could not restart. Please try again.');
+    } finally {
+      setIsPlaying(false);
+    }
   };
 
 
@@ -490,8 +510,8 @@ export default function StoryScreen() {
       if (dbError) throw dbError;
 
       setStory({ ...story, image_url: imageUrl });
-    } catch (e: any) {
-      setImageError(e?.message || 'Failed to regenerate image');
+    } catch {
+      setImageError('We couldn’t make a cover image right now. Your story is still safe—please try again later.');
     } finally {
       setRegenLoading(false);
     }
@@ -501,6 +521,7 @@ export default function StoryScreen() {
     return (
       <View style={styles.centerContainer}>
         <ActivityIndicator size="large" color="#007AFF" />
+        <Text style={styles.loadingText}>Opening your story…</Text>
       </View>
     );
   }
@@ -509,6 +530,9 @@ export default function StoryScreen() {
     return (
       <View style={styles.centerContainer}>
         <Text style={styles.errorText}>{error || 'Story not found'}</Text>
+        <TouchableOpacity style={styles.retryLoadButton} onPress={loadStory}>
+          <Text style={styles.retryLoadText}>Try again</Text>
+        </TouchableOpacity>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Text style={styles.backButtonText}>Go Back</Text>
         </TouchableOpacity>
@@ -540,9 +564,21 @@ export default function StoryScreen() {
         </View>
       </View>
 
-      <ScrollView style={styles.content}>
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
         {story.image_url && (
           <Image source={{ uri: story.image_url }} style={styles.image} />
+        )}
+
+        {!story.image_url && (
+          <View style={[styles.imagePlaceholder, isDark && { backgroundColor: '#172033', borderColor: '#334155' }]}>
+            <ImageIcon size={34} color={isDark ? '#60A5FA' : '#6366F1'} />
+            <Text style={[styles.imagePlaceholderTitle, isDark && { color: '#E5E7EB' }]}>Your story is ready</Text>
+            <Text style={[styles.imagePlaceholderText, isDark && { color: '#9CA3AF' }]}>A cover image is unavailable right now. You can try again whenever you like.</Text>
+          </View>
         )}
 
         {imageError ? (
@@ -621,6 +657,7 @@ export default function StoryScreen() {
           <Settings size={24} color="#fff" />
         </TouchableOpacity>
       </View>
+      {ttsError ? <Text style={[styles.ttsError, isDark && { color: '#FCA5A5', backgroundColor: '#3F1D2A' }]}>{ttsError}</Text> : null}
 
       {/* TTS Settings Modal */}
       <Modal
@@ -772,6 +809,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 24,
   },
+  loadingText: {
+    marginTop: 12,
+    color: '#6B7280',
+    fontSize: 15,
+  },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -793,6 +835,9 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
   },
+  scrollContent: {
+    paddingBottom: 16,
+  },
   image: {
     width: '100%',
     aspectRatio: 1,
@@ -801,6 +846,28 @@ const styles = StyleSheet.create({
   imageActions: {
     paddingHorizontal: 24,
     paddingVertical: 16,
+  },
+  imagePlaceholder: {
+    margin: 20,
+    padding: 24,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E0E7FF',
+    backgroundColor: '#F5F7FF',
+    alignItems: 'center',
+  },
+  imagePlaceholderTitle: {
+    color: '#1F2937',
+    fontSize: 17,
+    fontWeight: '700',
+    marginTop: 10,
+  },
+  imagePlaceholderText: {
+    color: '#64748B',
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+    marginTop: 6,
   },
   regenButton: {
     backgroundColor: '#6366F1',
@@ -849,14 +916,14 @@ const styles = StyleSheet.create({
     color: '#1976D2',
   },
   storyContent: {
-    paddingHorizontal: 24,
-    paddingBottom: 100,
+    paddingHorizontal: 22,
+    paddingBottom: 32,
   },
   storyText: {
-    fontSize: 16,
-    lineHeight: 26,
+    fontSize: 17,
+    lineHeight: 29,
     color: '#3C3C43',
-    marginBottom: 16,
+    marginBottom: 20,
     textAlign: 'left',
   },
   controls: {
@@ -903,6 +970,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 12,
     borderRadius: 8,
+  },
+  retryLoadButton: {
+    borderWidth: 1,
+    borderColor: '#007AFF',
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  retryLoadText: {
+    color: '#007AFF',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  ttsError: {
+    color: '#B91C1C',
+    backgroundColor: '#FEF2F2',
+    textAlign: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    fontSize: 13,
   },
   backButtonText: {
     color: '#fff',

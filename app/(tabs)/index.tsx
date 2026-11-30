@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -8,13 +8,14 @@ import {
   ScrollView,
   ActivityIndicator,
   Switch,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
-import { generateStory } from '@/services/gemini';
+import { generateStory, generateStoryImage } from '@/services/gemini';
 import { generateStoryOpenRouter } from '@/services/openrouter';
-import { generateStoryImage } from '@/services/gemini';
 import { getImagePromptFromStory } from '@/services/image-brief';
 import { supabase } from '@/lib/supabase';
 import { AudienceMode } from '@/types/database';
@@ -41,14 +42,6 @@ function extractKeyTerms(text: string): string {
   return top.join(' ');
 }
 
-function buildImagePrompt(topic: string, storyContent: string, audienceMode: AudienceMode): string {
-  const brief = (storyContent || '').replace(/\s+/g, ' ').trim().slice(0, 450);
-  const style = audienceMode === 'child'
-    ? 'children book illustration, bright, colorful, friendly, simple shapes, soft lighting'
-    : 'cinematic, detailed, high quality, realistic lighting, dramatic composition';
-  return `Cover illustration for the story. Topic: "${topic}". Depict key elements from this story excerpt: ${brief}. Style: ${style}. No text.`;
-}
-
 function needsRefinement(content: string, topic: string): boolean {
   const contentLower = (content || '').toLowerCase();
   const topicLower = (topic || '').toLowerCase();
@@ -70,20 +63,22 @@ export default function Home() {
     profile?.preferred_mode || 'adult'
   );
   const [loading, setLoading] = useState(false);
+  const [generationStage, setGenerationStage] = useState('');
   const [error, setError] = useState('');
   const [imageWarning, setImageWarning] = useState('');
+  const submittingRef = useRef(false);
 
-  // Debug: Check API key on mount
-  useEffect(() => {
-    const apiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY;
-    if (!apiKey || apiKey === 'your_gemini_api_key_here') {
-      console.warn('⚠️ Gemini API key not set or using placeholder');
-    } else {
-      console.log('✅ Gemini API key is set');
-    }
-  }, []);
+  const friendlyGenerationError = (value: unknown) => {
+    const message = value instanceof Error ? value.message : String(value || '');
+    const normalized = message.toLowerCase();
+    if (normalized.includes('daily ai generation limit')) return 'You have reached today’s generation limit. Please try again tomorrow.';
+    if (normalized.includes('busy') || normalized.includes('temporarily unavailable')) return 'Story generation is busy right now. Please try again in a moment.';
+    if (normalized.includes('network') || normalized.includes('timeout')) return 'We could not reach the storytelling service. Check your connection and try again.';
+    return 'We couldn’t create that story. Please try again.';
+  };
 
   const handleGenerateStory = async () => {
+    if (loading || submittingRef.current) return;
     if (!prompt.trim()) {
       setError('Please enter a story idea');
       return;
@@ -94,8 +89,11 @@ export default function Home() {
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
+    setGenerationStage('Creating your story…');
     setError('');
+    setImageWarning('');
 
     try {
       const terms = extractKeyTerms(prompt);
@@ -105,22 +103,11 @@ export default function Home() {
         story = await generateStory(enforcedPrompt, audienceMode);
       } catch (e: any) {
         console.error('Gemini API error:', e);
-        // Fallback to OpenRouter if available
-        if (process.env.EXPO_PUBLIC_OPENROUTER_API_KEY) {
-          try {
-            story = await generateStoryOpenRouter(enforcedPrompt, audienceMode);
-          } catch (openRouterError: any) {
-            console.error('OpenRouter API error:', openRouterError);
-            throw new Error(
-              e?.message || openRouterError?.message || 
-              'Failed to generate story. Please check your API keys and try again.'
-            );
-          }
-        } else {
-          throw new Error(
-            e?.message || 
-            'Failed to generate story. Please check your Gemini API key in the .env file.'
-          );
+        try {
+          story = await generateStoryOpenRouter(enforcedPrompt, audienceMode);
+        } catch (openRouterError: any) {
+          console.error('Story fallback error:', openRouterError);
+          throw new Error(e?.message || openRouterError?.message || 'Failed to generate story. Please try again.');
         }
       }
       if (!story || !story.title || !story.content) {
@@ -128,6 +115,7 @@ export default function Home() {
       }
 
       if (needsRefinement(story.content, prompt)) {
+        setGenerationStage('Polishing the story…');
         const refinePrompt = `STRICT REWRITE.
 
 Topic (verbatim): "${prompt}"
@@ -145,22 +133,18 @@ ${story.content}`;
           story = await generateStory(refinePrompt, audienceMode);
         } catch (e: any) {
           console.error('Refinement error:', e);
-          if (process.env.EXPO_PUBLIC_OPENROUTER_API_KEY) {
-            try {
-              story = await generateStoryOpenRouter(refinePrompt, audienceMode);
-            } catch (openRouterError: any) {
-              console.error('OpenRouter refinement error:', openRouterError);
-              // Use the original story if refinement fails
-              console.warn('Using original story without refinement');
-            }
-          } else {
-            // Use the original story if refinement fails
+          try {
+            story = await generateStoryOpenRouter(refinePrompt, audienceMode);
+          } catch (openRouterError: any) {
+            console.error('Story refinement fallback error:', openRouterError);
+            // Use the original story if refinement fails.
             console.warn('Using original story without refinement');
           }
         }
       }
       let imageUrl: string | null = null;
       try {
+        setGenerationStage('Creating a cover image…');
         const derivedImagePrompt = await getImagePromptFromStory(prompt, story.content, audienceMode);
         if (!derivedImagePrompt) throw new Error('Failed to derive image prompt from story');
         imageUrl = await generateStoryImage(derivedImagePrompt);
@@ -175,6 +159,7 @@ ${story.content}`;
         throw new Error('Story generation returned invalid data. Please try again.');
       }
 
+      setGenerationStage('Saving your story…');
       const { data, error: dbError } = await supabase
         .from('stories')
         .insert({
@@ -201,10 +186,11 @@ ${story.content}`;
       setPrompt('');
     } catch (err: any) {
       console.error('Story generation error:', err);
-      const errorMessage = err?.message || err?.toString() || 'Failed to generate story';
-      setError(errorMessage);
+      setError(friendlyGenerationError(err));
     } finally {
       setLoading(false);
+      setGenerationStage('');
+      submittingRef.current = false;
     }
   };
 
@@ -213,7 +199,16 @@ ${story.content}`;
   };
 
   return (
-    <ScrollView style={[styles.container, isDark && { backgroundColor: '#0B1220' }]} contentContainerStyle={styles.content}>
+    <KeyboardAvoidingView
+      style={[styles.container, isDark && { backgroundColor: '#0B1220' }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
       <View style={styles.header}>
         <Sparkles size={48} color={isDark ? '#60A5FA' : '#007AFF'} />
         <Text style={[styles.title, isDark && { color: '#F3F4F6' }]}>Storyspire</Text>
@@ -281,8 +276,22 @@ ${story.content}`;
           editable={!loading}
         />
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {imageWarning ? <Text style={[styles.error, { backgroundColor: '#FFF4E5', color: '#8A5800' }]}>{imageWarning}</Text> : null}
+        {error ? (
+          <View style={styles.errorCard}>
+            <Text style={styles.error}>{error}</Text>
+            <TouchableOpacity style={styles.retryButton} onPress={handleGenerateStory}>
+              <Text style={styles.retryButtonText}>Try again</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        {imageWarning ? <Text style={styles.imageWarning}>{imageWarning}</Text> : null}
+
+        {loading ? (
+          <View style={[styles.progressCard, isDark && { backgroundColor: '#1E293B' }]}>
+            <ActivityIndicator color={isDark ? '#60A5FA' : '#007AFF'} size="small" />
+            <Text style={[styles.progressText, isDark && { color: '#D1D5DB' }]}>{generationStage || 'Generating…'}</Text>
+          </View>
+        ) : null}
 
         <TouchableOpacity
           style={[styles.button, loading && styles.buttonDisabled]}
@@ -314,6 +323,7 @@ ${story.content}`;
         </Text>
       </View>
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -324,6 +334,7 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: 24,
+    paddingBottom: 40,
   },
   header: {
     alignItems: 'center',
@@ -386,9 +397,46 @@ const styles = StyleSheet.create({
     minHeight: 120,
     marginBottom: 16,
   },
-  error: {
+  errorCard: {
     backgroundColor: '#FFEBEE',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 16,
+  },
+  error: {
     color: '#C62828',
+    textAlign: 'center',
+  },
+  retryButton: {
+    alignSelf: 'center',
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#C62828',
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  progressCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    marginBottom: 16,
+  },
+  progressText: {
+    color: '#334155',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  imageWarning: {
+    backgroundColor: '#FFF4E5',
+    color: '#8A5800',
     padding: 12,
     borderRadius: 8,
     marginBottom: 16,

@@ -55,9 +55,7 @@ A cross-platform mobile app that generates stories with AI-powered images and na
 - Node.js 18+
 - npm or yarn
 - Supabase account + project
-- Google Gemini API key
-- Pollinations API key (free from [enter.pollinations.ai](https://enter.pollinations.ai))
-- Optional: Stability AI API key (for secondary image fallback)
+- AI provider credentials configured as Supabase Edge Function secrets (Gemini and Pollinations; Stability optional)
 - Expo Go app (for mobile testing)
 - Optional: Supabase CLI for local development: `npm i -g supabase`
 
@@ -76,10 +74,8 @@ Create or edit `.env` at the project root:
 ```env
 EXPO_PUBLIC_SUPABASE_URL=your_supabase_url
 EXPO_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-EXPO_PUBLIC_GEMINI_API_KEY=your_gemini_api_key
-EXPO_PUBLIC_POLLINATIONS_API_KEY=your_pollinations_api_key
-# Optional fallback
-# EXPO_PUBLIC_STABILITY_API_KEY=your_stability_api_key
+# AI provider credentials are configured as Supabase Edge Function secrets,
+# never as EXPO_PUBLIC_ variables. See the Edge Function deployment steps below.
 ```
 
 Notes:
@@ -107,6 +103,23 @@ npx supabase db push
 ```
 
 Or via Dashboard → SQL: run the SQL in `supabase/migrations/` in order.
+
+### 3a) Configure secure AI generation
+
+The mobile app calls the authenticated `ai-generate` Edge Function. Keep provider
+credentials out of `.env`, Expo config, and EAS variables visible to the client.
+
+```bash
+supabase secrets set GEMINI_API_KEY=... OPENROUTER_API_KEY=... POLLINATIONS_API_KEY=...
+# Optional image fallback:
+supabase secrets set STABILITY_API_KEY=...
+# Only if Banana is used:
+supabase secrets set BANANA_API_URL=... BANANA_API_KEY=...
+supabase functions deploy ai-generate
+```
+
+Do not add a Supabase service-role key to the app or Edge Function for this flow.
+The function uses the caller's JWT and rejects unauthenticated requests.
 
 ### 4) Run the app
 
