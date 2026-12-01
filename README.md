@@ -1,6 +1,5 @@
 # StorySpire — AI Storyteller
 
-<<<<<<< HEAD
 StorySpire is a cross-platform storybook app built with React Native and Expo. It helps readers create stories for children or adults, view AI-generated illustrations, save stories to a personal library, and listen with text-to-speech narration.
 =======
 A cross-platform mobile app that generates stories with AI-powered images and narration. Story text is generated using Google Gemini, while images are created via a multi-provider fallback chain: Pollinations.ai (primary, free), Google Gemini, and Stability AI (fallback). Built with React Native (Expo), Supabase, and Google Gemini API.
@@ -32,7 +31,6 @@ A cross-platform mobile app that generates stories with AI-powered images and na
 - 📚 Persistent story library with favorites
 - 🌗 Dark / Light theme support
 - 🛡 Row Level Security (RLS) for user data isolation
->>>>>>> origin/main
 
 ## Features
 
