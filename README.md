@@ -3,6 +3,13 @@
 A cross-platform mobile app that generates stories with AI-powered images and narration. Story text is generated using Google Gemini, while images are created via a multi-provider fallback chain: Pollinations.ai (primary, free), Google Gemini, and Stability AI (fallback). Built with React Native (Expo), Supabase, and Google Gemini API.
 
 **Repository**: https://github.com/Jaykeerthi04/storyspire-ai-storyteller
+
+## 📲 Download
+
+[⬇️ Download the latest Android APK](https://github.com/Jaykeerthi04/Storyspire-ai-storyteller/releases/latest)
+
+> Install the APK and allow "install unknown apps" if your phone asks. Built with Expo EAS.
+
 ## 📷 App Preview
 
 | Login | Home Toggle | AI Story Generation | Home |
