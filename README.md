@@ -2,7 +2,7 @@
 
 StorySpire is a cross-platform storybook app built with React Native and Expo. It helps readers create stories for children or adults, view AI-generated illustrations, save stories to a personal library, and listen with text-to-speech narration.
 =======
-A cross-platform mobile app that generates stories with AI-powered images and narration. Story text is generated using Google Gemini, while images are created via a multi-provider fallback chain: Pollinations.ai (primary, free), Google Gemini, and Stability AI (fallback). Built with React Native (Expo), Supabase, and Google Gemini API.
+StorySpire combines AI-powered storytelling, personalized reading experiences, and generated illustrations in one mobile application. It uses Gemini and OpenRouter for story generation, Pollinations AI as its primary image provider, and optional fallback providers when configured.
 
 **Repository**: https://github.com/Jaykeerthi04/storyspire-ai-storyteller
 
@@ -24,14 +24,29 @@ A cross-platform mobile app that generates stories with AI-powered images and na
 
 ## 🚀 Key Highlights
 
-- 🔐 Secure authentication with Supabase Auth
-- 🎨 AI-powered story generation (Google Gemini) & multi-provider image generation (Pollinations → Gemini → Stability AI)
-- 🧒👨 Dual audience modes (Child / Adult toggle)
-- 🔊 Text-to-Speech narration with multiple voices
-- 📚 Persistent story library with favorites
-- 🌗 Dark / Light theme support
-- 🛡 Row Level Security (RLS) for user data isolation
+- 🤖 AI-powered story generation with Gemini and OpenRouter fallback
+- 🎨 AI-generated story illustrations with Pollinations-first provider architecture
+- 🧒 Child and adult storytelling modes
+- 📚 Personal story library with favorites
+- 🔊 Text-to-speech narration with pause, resume and playback controls
+- 🎙️ English voice selection with saved user preferences
+- 🌗 Consistent light and dark themes
+- 🔐 Supabase authentication and Row Level Security
+- 🛡️ Server-side API key protection and per-user AI generation quotas
+- 📱 Installable Android APK built using Expo EAS
 
+## 🛠️ Built With
+
+- **Frontend:** React Native, Expo SDK 54, TypeScript
+- **Navigation:** Expo Router
+- **Backend:** Supabase
+- **Database:** PostgreSQL
+- **Authentication:** Supabase Auth
+- **Serverless:** Supabase Edge Functions
+- **AI:** Google Gemini, OpenRouter, Pollinations AI
+- **Speech:** Expo Speech
+- **Android Builds:** Expo Application Services (EAS)  
+  
 ## Features
 
 - **AI story generation:** Turn a short idea into a complete story.
@@ -58,6 +73,8 @@ Supabase Storage is part of the Supabase platform, but the current app stores th
 The app calls the `ai-generate` Supabase Edge Function with the signed-in user's session. Story and image provider credentials are configured as server-side Edge Function secrets; do not put them in the mobile app, `.env`, Expo config, or `EXPO_PUBLIC_` variables.
 
 The function verifies the caller's Supabase JWT, validates requests, and consumes an atomic per-user daily quota before provider calls. The checked-in database migrations enable Row Level Security for profiles and stories and restrict access to each user's own records. The quota migration grants authenticated users access to the quota RPC, not direct access to the quota table.
+
+AI provider credentials remain on the server, preventing private provider API keys from being bundled into the mobile application. Authenticated requests are validated and subject to per-user generation quotas.
 
 ## Setup
 
