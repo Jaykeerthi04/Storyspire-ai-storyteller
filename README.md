@@ -7,7 +7,7 @@ A cross-platform mobile app that generates stories with AI-powered images and na
 
 | Login | Home Toggle | AI Story Generation | Home |
 |---|---|---|---|
-| <img src="assets/login.png" width="200"> | <img src="assets/home-toggle.png" width="200"> | <img src="assets/story-generation.png" width="200"> | <img src="assets/home.png" width="200"> |
+| <img src="assets/login.png" width="200"> | <img src="assets/home-toggle.png" width="200"> | <img src="assets/story-generate.jpeg" width="200"> | <img src="assets/home.png" width="200"> |
 
 | TTS Settings | Voice Selection | My Library | Profile |
 |---|---|---|---|
