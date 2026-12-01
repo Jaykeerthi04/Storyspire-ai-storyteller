@@ -1,6 +1,38 @@
 # StorySpire — AI Storyteller
 
+<<<<<<< HEAD
 StorySpire is a cross-platform storybook app built with React Native and Expo. It helps readers create stories for children or adults, view AI-generated illustrations, save stories to a personal library, and listen with text-to-speech narration.
+=======
+A cross-platform mobile app that generates stories with AI-powered images and narration. Story text is generated using Google Gemini, while images are created via a multi-provider fallback chain: Pollinations.ai (primary, free), Google Gemini, and Stability AI (fallback). Built with React Native (Expo), Supabase, and Google Gemini API.
+
+**Repository**: https://github.com/Jaykeerthi04/storyspire-ai-storyteller
+
+## 📲 Download
+
+[⬇️ Download the latest Android APK](https://github.com/Jaykeerthi04/Storyspire-ai-storyteller/releases/latest)
+
+> Install the APK and allow "install unknown apps" if your phone asks. Built with Expo EAS.
+
+## 📷 App Preview
+
+| Login | Home Toggle | AI Story Generation | Home |
+|---|---|---|---|
+| <img src="assets/login.png" width="200"> | <img src="assets/home-toggle.png" width="200"> | <img src="assets/story-generate.jpeg" width="200"> | <img src="assets/home.png" width="200"> |
+
+| TTS Settings | Voice Selection | My Library | Profile |
+|---|---|---|---|
+| <img src="assets/tts-settings.png" width="200"> | <img src="assets/tts-settings-voice.png" width="200"> | <img src="assets/library.png" width="200"> | <img src="assets/profile.png" width="200"> |
+
+## 🚀 Key Highlights
+
+- 🔐 Secure authentication with Supabase Auth
+- 🎨 AI-powered story generation (Google Gemini) & multi-provider image generation (Pollinations → Gemini → Stability AI)
+- 🧒👨 Dual audience modes (Child / Adult toggle)
+- 🔊 Text-to-Speech narration with multiple voices
+- 📚 Persistent story library with favorites
+- 🌗 Dark / Light theme support
+- 🛡 Row Level Security (RLS) for user data isolation
+>>>>>>> origin/main
 
 ## Features
 
