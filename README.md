@@ -1,8 +1,6 @@
 # StorySpire — AI Storyteller
 
-StorySpire is a cross-platform storybook app built with React Native and Expo. It helps readers create stories for children or adults, view AI-generated illustrations, save stories to a personal library, and listen with text-to-speech narration.
-=======
-StorySpire combines AI-powered storytelling, personalized reading experiences, and generated illustrations in one mobile application. It uses Gemini and OpenRouter for story generation, Pollinations AI as its primary image provider, and optional fallback providers when configured.
+StorySpire is a cross-platform storybook app built with React Native and Expo. It helps readers create stories for children or adults, view AI-generated illustrations, save stories to a personal library, and listen with text-to-speech narration. Story generation uses Gemini first, with OpenRouter as a fallback. Pollinations AI is the primary illustration provider, with optional Gemini and Stability fallbacks when configured.
 
 **Repository**: https://github.com/Jaykeerthi04/storyspire-ai-storyteller
 
@@ -73,8 +71,6 @@ Supabase Storage is part of the Supabase platform, but the current app stores th
 The app calls the `ai-generate` Supabase Edge Function with the signed-in user's session. Story and image provider credentials are configured as server-side Edge Function secrets; do not put them in the mobile app, `.env`, Expo config, or `EXPO_PUBLIC_` variables.
 
 The function verifies the caller's Supabase JWT, validates requests, and consumes an atomic per-user daily quota before provider calls. The checked-in database migrations enable Row Level Security for profiles and stories and restrict access to each user's own records. The quota migration grants authenticated users access to the quota RPC, not direct access to the quota table.
-
-AI provider credentials remain on the server, preventing private provider API keys from being bundled into the mobile application. Authenticated requests are validated and subject to per-user generation quotas.
 
 ## Setup
 
