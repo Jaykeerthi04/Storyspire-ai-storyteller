@@ -89,8 +89,8 @@ export default function Profile() {
       <View style={[styles.section, isDark && { backgroundColor: '#0F172A' }]}>
         <Text style={[styles.sectionTitle, isDark && { color: '#F3F4F6' }]}>Account Information</Text>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {success ? <Text style={styles.success}>{success}</Text> : null}
+        {error ? <Text style={[styles.error, isDark && { backgroundColor: '#3F1D2A', color: '#FCA5A5' }]}>{error}</Text> : null}
+        {success ? <Text style={[styles.success, isDark && { backgroundColor: '#123524', color: '#86EFAC' }]}>{success}</Text> : null}
 
         <View style={styles.field}>
           <View style={styles.fieldLabel}>

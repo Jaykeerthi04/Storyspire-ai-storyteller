@@ -20,16 +20,16 @@ module.exports = {
       favicon: './assets/images/favicon.png',
     },
     plugins: ['expo-router', 'expo-font', 'expo-web-browser'],
+    android: {
+      package: 'com.storyspire.app',
+    },
     experiments: {
       typedRoutes: true,
     },
     extra: {
-      supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
-      supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
-      geminiApiKey: process.env.EXPO_PUBLIC_GEMINI_API_KEY,
-      unsplashAccessKey: process.env.EXPO_PUBLIC_UNSPLASH_ACCESS_KEY,
-      pexelsApiKey: process.env.EXPO_PUBLIC_PEXELS_API_KEY,
+      eas: {
+        projectId: 'bc9bf621-2f51-4aee-aba4-173075af8ff7',
+      },
     },
   },
 };
-

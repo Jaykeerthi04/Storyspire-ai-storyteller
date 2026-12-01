@@ -1,7 +1,5 @@
 import { AudienceMode } from '@/types/database';
-
-const OPENROUTER_API_KEY = process.env.EXPO_PUBLIC_OPENROUTER_API_KEY;
-const GEMINI_API_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY;
+import { callAiFunction } from './ai-function';
 
 function baseStyle(audienceMode: AudienceMode) {
   return audienceMode === 'child'
@@ -103,59 +101,16 @@ function buildLocalPrompt(topic: string, story: string, audienceMode: AudienceMo
 }
 
 async function openRouterBrief(topic: string, story: string, audienceMode: AudienceMode): Promise<string | null> {
-  if (!OPENROUTER_API_KEY) return null;
   try {
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: 'openai/gpt-4o-mini',
-        temperature: 0.2,
-        max_tokens: 300,
-        messages: [
-          { role: 'system', content: buildSystemPrompt(audienceMode) },
-          { role: 'user', content: buildUserPrompt(topic, story) },
-        ],
-      }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content === 'string' && content.trim()) return content.trim();
-    return null;
+    const data = await callAiFunction<{ prompt: string }>('image-brief', { prompt: topic, story, audienceMode });
+    return typeof data.prompt === 'string' && data.prompt.trim() ? data.prompt.trim() : null;
   } catch {
     return null;
   }
 }
 
-const GEMINI_MODELS = ['gemini-1.5-pro', 'gemini-1.5-flash'];
 async function geminiBrief(topic: string, story: string, audienceMode: AudienceMode): Promise<string | null> {
-  if (!GEMINI_API_KEY) return null;
-  const system = buildSystemPrompt(audienceMode);
-  const user = buildUserPrompt(topic, story);
-  for (const model of GEMINI_MODELS) {
-    try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1/models/${model}:generateContent?key=${GEMINI_API_KEY}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            { role: 'user', parts: [{ text: system }] },
-            { role: 'user', parts: [{ text: user }] },
-          ],
-          generationConfig: { temperature: 0.2, topK: 1, topP: 0.8, maxOutputTokens: 256 },
-        }),
-      });
-      if (!res.ok) continue;
-      const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (typeof text === 'string' && text.trim()) return text.trim();
-    } catch {}
-  }
-  return null;
+  return openRouterBrief(topic, story, audienceMode);
 }
 
 export async function getImagePromptFromStory(topic: string, story: string, audienceMode: AudienceMode): Promise<string | null> {

@@ -188,15 +188,15 @@ export default function ResetPassword() {
           <Text style={[styles.subtitle, isDark && { color: '#9CA3AF' }]}>Enter your new password below.</Text>
         </View>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {info ? <Text style={styles.info}>{info}</Text> : null}
+        {error ? <Text style={[styles.error, isDark && { backgroundColor: '#3F1D2A', color: '#FCA5A5' }]}>{error}</Text> : null}
+        {info ? <Text style={[styles.info, isDark && { backgroundColor: '#123524', color: '#86EFAC' }]}>{info}</Text> : null}
         
         {!ready && !loading && (
           <View style={styles.waitingContainer}>
             <Text style={[styles.waitingText, isDark && { color: '#9CA3AF' }]}>
               Waiting for reset link...
             </Text>
-            <Text style={[styles.waitingSubtext, isDark && { color: '#6B7280' }]}>
+            <Text style={[styles.waitingSubtext, isDark && { color: '#9CA3AF' }]}>
               Please click the password reset link from your email to continue.
             </Text>
           </View>

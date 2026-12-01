@@ -8,20 +8,14 @@ Create a `.env` file in the root of your project with the following content:
 
 ```env
 # Supabase Configuration
-EXPO_PUBLIC_SUPABASE_URL=https://satsqxekgppoifdetgju.supabase.co
-EXPO_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNhdHNxeGVrZ3Bwb2lmZGV0Z2p1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjE5ODAyNTgsImV4cCI6MjA3NzU1NjI1OH0.JIWmPkNeZ9aLbL_tjaCo9J3u9NJJgkjk3ZkxmmR7kMI
+EXPO_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 
-# Gemini API (Add your Gemini API key here when you have it)
-EXPO_PUBLIC_GEMINI_API_KEY=your_gemini_api_key_here
-
-# Optional: Unsplash API for better image generation
-# EXPO_PUBLIC_UNSPLASH_ACCESS_KEY=your_unsplash_access_key_here
-
-# Optional: Pexels API
-# EXPO_PUBLIC_PEXELS_API_KEY=your_pexels_api_key_here
+# AI provider keys are Supabase Edge Function secrets. Do not add them as
+# EXPO_PUBLIC_ variables or commit them to this repository.
 ```
 
-**Important:** The `.env` file is already in `.gitignore`, so your secrets won't be committed to git.
+**Important:** The `.env` file is already in `.gitignore`. The anon key is designed for client use; the service-role key must never be placed in this file or the app.
 
 ## 2. Install Dependencies
 

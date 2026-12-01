@@ -11,7 +11,10 @@ function RootContent() {
 
   return (
     <>
-      <Stack screenOptions={{ headerShown: false }}>
+      <Stack screenOptions={{
+        headerShown: false,
+        contentStyle: { backgroundColor: isDark ? '#0B1220' : '#F8F9FA' },
+      }}>
         <Stack.Screen name="index" />
         <Stack.Screen
           name="auth/login"
@@ -102,4 +105,3 @@ export default function RootLayout() {
     </ThemeProvider>
   );
 }
-

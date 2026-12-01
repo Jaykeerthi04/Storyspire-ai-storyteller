@@ -8,7 +8,8 @@ import {
   Image,
   ActivityIndicator,
   Modal,
-  FlatList,
+  useWindowDimensions,
+  Platform,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '@/lib/supabase';
@@ -21,7 +22,7 @@ import {
   getAvailableVoices,
   setPreferences,
   isSpeechPaused,
-  getCurrentChunkIndex,
+  stopSpeech,
   TTSPreferences,
 } from '@/services/tts';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -39,10 +40,16 @@ import {
   Settings,
   X,
   ChevronDown,
+  Check,
 } from 'lucide-react-native';
 import * as Speech from 'expo-speech';
-import { mapFriendlyVoiceToSystemId, getVoiceRateMultiplier, getVoiceProfiles } from '@/lib/ttsVoiceProfiles';
-import { mapSystemIdToFriendlyName } from '@/lib/ttsVoiceMapping';
+import {
+  getDefaultVoiceIdentifier,
+  getVoiceLanguageCode,
+  getVoiceLocale,
+  groupInstalledVoices,
+  InstalledVoice,
+} from '@/lib/voicePicker';
 
 // Simple Slider Component with markers - optimized for smooth interaction
 function Slider({
@@ -189,46 +196,76 @@ function Slider({
 export default function StoryScreen() {
   const { id } = useLocalSearchParams();
   const router = useRouter();
+  const { height: windowHeight } = useWindowDimensions();
   const { isDark } = useTheme();
   const { profile, refreshProfile } = useAuth();
   const [story, setStory] = useState<Story | null>(null);
   const [loading, setLoading] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  // Each user playback action owns its completion callback. This prevents an
+  // invalidated Play promise from clearing the UI after Resume or Restart.
+  const ttsRunRef = useRef(0);
   const [error, setError] = useState('');
   const [regenLoading, setRegenLoading] = useState(false);
   const [imageError, setImageError] = useState('');
+  const [ttsError, setTtsError] = useState('');
   const [showTTSSettings, setShowTTSSettings] = useState(false);
   const [showVoicePicker, setShowVoicePicker] = useState(false);
+  const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
   const [availableVoices, setAvailableVoices] = useState<Speech.Voice[]>([]);
+  const previewingVoiceRef = useRef<string | null>(null);
+  const previewGenerationRef = useRef(0);
   
-  // TTS Preferences - using friendly voice names and speed
-  const [ttsVoiceFriendly, setTtsVoiceFriendly] = useState<string | undefined>(undefined);
-  const [ttsSpeed, setTtsSpeed] = useState<number>(profile?.tts_rate ?? 1.0); // Reuse tts_rate for speed
+  // Persist the actual platform identifier. Friendly profiles can map to the
+  // same Android fallback voice, making different picker entries ineffective.
+  const [ttsVoiceId, setTtsVoiceId] = useState<string | undefined>(undefined);
+  const [ttsSpeed, setTtsSpeed] = useState<number>(profile?.tts_rate ?? 1.0);
 
   useEffect(() => {
     loadStory();
     loadVoices();
+    return () => {
+      previewGenerationRef.current += 1;
+      previewingVoiceRef.current = null;
+      void stopSpeech();
+    };
   }, [id]);
 
 
   useEffect(() => {
-    // Load TTS preferences from profile and convert system voice ID to friendly name
     if (profile && availableVoices.length > 0) {
-      const friendlyName = mapSystemIdToFriendlyName(profile.tts_voice, availableVoices);
-      setTtsVoiceFriendly(friendlyName);
-      setTtsSpeed(profile.tts_rate ?? 1.0); // Use tts_rate for speed (default 1.0)
+      const voiceId = getDefaultVoiceIdentifier(availableVoices, profile.tts_voice);
+      setTtsVoiceId(voiceId);
+      setTtsSpeed(profile.tts_rate ?? 1.0);
+
+      // Restore the saved voice before the next playback. Do not interrupt a
+      // narration that has already applied a preference change.
+      if (!isPlaying && !isPaused) {
+        void setPreferences({
+          voice: voiceId,
+          language: getVoiceLocale(voiceId, availableVoices),
+          rate: profile.tts_rate ?? 1.0,
+          pitch: profile.tts_pitch ?? 1.0,
+        });
+      }
+
+      if (profile.tts_voice && voiceId !== profile.tts_voice) {
+        setTtsError('Your saved voice is unavailable. Using English instead.');
+      }
       
       console.log('[TTS] Loaded preferences from profile:', {
         profileVoiceId: profile.tts_voice,
-        mappedFriendlyName: friendlyName,
+        restoredVoiceId: voiceId,
         speed: profile.tts_rate ?? 1.0,
         availableVoicesCount: availableVoices?.length || 0,
       });
     }
-  }, [profile, availableVoices]);
+  }, [profile, availableVoices, isPlaying, isPaused]);
 
   const loadStory = async () => {
+    setLoading(true);
+    setError('');
     try {
       const { data, error } = await supabase
         .from('stories')
@@ -240,8 +277,8 @@ export default function StoryScreen() {
       if (!data) throw new Error('Story not found');
 
       setStory(data);
-    } catch (err: any) {
-      setError(err.message);
+    } catch {
+      setError('We couldn’t open this story. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }
@@ -259,37 +296,30 @@ export default function StoryScreen() {
         language: v.language,
       })));
       
-      // Log voice profile mappings
-      console.log('[TTS] Voice profiles:', getVoiceProfiles().map(p => ({
-        id: p.id,
-        gender: p.gender,
-        preferredIds: p.systemVoiceIds,
-        rateMultiplier: p.rateMultiplier,
-      })));
     } catch (err) {
       console.error('Failed to load voices:', err);
     }
   };
 
-  const saveTTSPreferences = async () => {
+  const saveTTSPreferences = async (voiceId: string | undefined, rate: number) => {
     if (!profile) return;
     try {
-      // Convert friendly voice name to system voice ID
-      const systemVoiceId = ttsVoiceFriendly 
-        ? mapFriendlyVoiceToSystemId(ttsVoiceFriendly, availableVoices)
+      const savedVoiceId = voiceId && availableVoices.some((voice) =>
+        voice.identifier === voiceId && getVoiceLanguageCode(voice.language) === 'en'
+      )
+        ? voiceId
         : undefined;
 
       console.log('[TTS] Saving preferences:', {
-        friendlyVoice: ttsVoiceFriendly,
-        mappedVoiceId: systemVoiceId,
-        speed: ttsSpeed,
+        voiceId: savedVoiceId,
+        speed: rate,
       });
 
       const { error } = await supabase
         .from('profiles')
         .update({
-          tts_voice: systemVoiceId,
-          tts_rate: ttsSpeed, // Store speed as rate (backwards compatible)
+          tts_voice: savedVoiceId ?? null,
+          tts_rate: rate,
         })
         .eq('id', profile.id);
 
@@ -298,146 +328,223 @@ export default function StoryScreen() {
         console.log('[TTS] Preferences saved successfully');
       } else {
         console.error('[TTS] Failed to save preferences:', error);
+        setTtsError(
+          error.code === 'PGRST204'
+            ? 'Voice preferences are temporarily unavailable. Please apply the database update, then try again.'
+            : 'Voice preferences could not be saved. Please try again.'
+        );
       }
     } catch (err) {
       console.error('[TTS] Failed to save TTS preferences:', err);
+      setTtsError('Voice preferences could not be saved. Please try again.');
     }
+  };
+
+  const applyTTSPreferences = (preferences: TTSPreferences) => {
+    const wasActive = isPlaying || isPaused;
+    const runId = wasActive ? ++ttsRunRef.current : null;
+    if (wasActive) {
+      setIsPlaying(true);
+      setIsPaused(false);
+    }
+
+    // setPreferences updates the service immediately, but its promise resolves
+    // when a restarted narration finishes. Keep saving independent of that.
+    void setPreferences(preferences)
+      .catch(() => setTtsError('Narration could not apply the selected voice. Please try again.'))
+      .finally(() => {
+        if (runId !== null && runId === ttsRunRef.current) setIsPlaying(false);
+      });
   };
 
   const handlePlay = async () => {
     if (!story) return;
+    const runId = ++ttsRunRef.current;
+    setTtsError('');
+    try {
+      // Check the service state as well as UI state so rapid taps cannot start
+      // another narration session while a native callback is still settling.
+      const servicePaused = isSpeechPaused();
+      if (isPaused || servicePaused) {
+        setIsPlaying(true);
+        setIsPaused(false);
+        await resumeSpeech();
+        return;
+      }
 
-    // Check if speech is paused (use service state as source of truth)
-    const servicePaused = isSpeechPaused();
-    const currentChunk = getCurrentChunkIndex();
-    
-    // If paused, resume from where we left off - ALWAYS call resumeSpeech directly
-    if (isPaused || servicePaused) {
-      console.log('[UI handlePlay] Resuming from pause - UI paused:', isPaused, 'Service paused:', servicePaused, 'Current chunk:', currentChunk);
+      const preferences: TTSPreferences = {
+        voice: ttsVoiceId,
+        language: getVoiceLocale(ttsVoiceId, availableVoices),
+        rate: ttsSpeed,
+        pitch: profile?.tts_pitch ?? 1.0,
+      };
+
       setIsPlaying(true);
       setIsPaused(false);
-      await resumeSpeech(); // This will resume from currentChunkIndex
-      setIsPlaying(false); // Set to false when playback completes
-      return;
+      await speakText(story.content, preferences);
+    } catch {
+      if (runId === ttsRunRef.current) {
+        setTtsError('Narration is unavailable on this device. Please try again.');
+      }
+    } finally {
+      if (runId === ttsRunRef.current) setIsPlaying(false);
     }
-    
-    // NOT paused - this is a new play, so start from beginning
-    console.log('[UI handlePlay] Starting new playback from beginning (not paused)');
-
-    // Convert friendly voice name to system voice ID
-    const systemVoiceId = ttsVoiceFriendly && availableVoices.length > 0
-      ? mapFriendlyVoiceToSystemId(ttsVoiceFriendly, availableVoices)
-      : undefined;
-
-    // Get rate multiplier for tone variation
-    const rateMultiplier = ttsVoiceFriendly ? getVoiceRateMultiplier(ttsVoiceFriendly) : 1.0;
-    const finalRate = ttsSpeed * rateMultiplier;
-
-    // Log TTS settings before playback
-    console.log('[TTS Play] Settings:', {
-      friendlyVoice: ttsVoiceFriendly || 'Default',
-      mappedVoiceId: systemVoiceId || 'default (system will choose)',
-      baseSpeed: ttsSpeed,
-      rateMultiplier: rateMultiplier,
-      finalRate: finalRate,
-      availableVoicesCount: availableVoices?.length || 0,
-      firstFewVoices: availableVoices?.slice(0, 3).map(v => ({ name: v.name, id: v.identifier })) || [],
-    });
-
-    const preferences: TTSPreferences = {
-      voice: systemVoiceId,
-      rate: finalRate, // Speed * rate multiplier for tone variation
-    };
-
-    setIsPlaying(true);
-    setIsPaused(false);
-    await speakText(story.content, preferences);
-    setIsPlaying(false);
   };
 
-  const handlePause = () => {
-    pauseSpeech();
-    setIsPlaying(false);
-    setIsPaused(true);
+  const handlePause = async () => {
+    ++ttsRunRef.current;
+    try {
+      await pauseSpeech();
+      setIsPlaying(false);
+      setIsPaused(true);
+    } catch {
+      setTtsError('Narration could not pause. Please try again.');
+    }
   };
 
   const handleRestart = async () => {
     if (!story) return;
+    const runId = ++ttsRunRef.current;
+    setTtsError('');
     
-    // Convert friendly voice name to system voice ID
-    const systemVoiceId = ttsVoiceFriendly && availableVoices.length > 0
-      ? mapFriendlyVoiceToSystemId(ttsVoiceFriendly, availableVoices)
-      : undefined;
-
-    // Get rate multiplier for tone variation
-    const rateMultiplier = ttsVoiceFriendly ? getVoiceRateMultiplier(ttsVoiceFriendly) : 1.0;
-    const finalRate = ttsSpeed * rateMultiplier;
-
-    // Log TTS settings before restart
-    console.log('[TTS Restart] Settings:', {
-      friendlyVoice: ttsVoiceFriendly || 'Default',
-      mappedVoiceId: systemVoiceId || 'default',
-      baseSpeed: ttsSpeed,
-      rateMultiplier: rateMultiplier,
-      finalRate: finalRate,
-    });
-
     const preferences: TTSPreferences = {
-      voice: systemVoiceId,
-      rate: finalRate, // Speed * rate multiplier for tone variation
+      voice: ttsVoiceId,
+      language: getVoiceLocale(ttsVoiceId, availableVoices),
+      rate: ttsSpeed,
+      pitch: profile?.tts_pitch ?? 1.0,
     };
 
     setIsPlaying(true);
-    await restartSpeech(story.content, preferences);
-    setIsPlaying(false);
+    setIsPaused(false);
+    try {
+      await restartSpeech(story.content, preferences);
+    } catch {
+      if (runId === ttsRunRef.current) {
+        setTtsError('Narration could not restart. Please try again.');
+      }
+    } finally {
+      if (runId === ttsRunRef.current) setIsPlaying(false);
+    }
   };
 
 
   const handleSpeedChange = async (newSpeed: number) => {
     setTtsSpeed(newSpeed);
-    
-    // If speech is currently playing, update preferences immediately
-    if (isPlaying || isPaused) {
-      const systemVoiceId = ttsVoiceFriendly && availableVoices.length > 0
-        ? mapFriendlyVoiceToSystemId(ttsVoiceFriendly, availableVoices)
-        : undefined;
-      
-      const preferences: TTSPreferences = {
-        voice: systemVoiceId,
-        rate: newSpeed,
-      };
-      
-      console.log('[TTS] Speed changed during playback, updating:', preferences);
-      await setPreferences(preferences);
-    }
-    
-    saveTTSPreferences();
+    const preferences: TTSPreferences = {
+      voice: ttsVoiceId,
+      language: getVoiceLocale(ttsVoiceId, availableVoices),
+      rate: newSpeed,
+      pitch: profile?.tts_pitch ?? 1.0,
+    };
+
+    // Apply immediately so the next narration and an active narration both use it.
+    applyTTSPreferences(preferences);
+    await saveTTSPreferences(ttsVoiceId, newSpeed);
   };
 
-  const handleVoiceSelect = async (friendlyName: string) => {
-    setTtsVoiceFriendly(friendlyName);
-    setShowVoicePicker(false);
-    
-    // If speech is currently playing, update preferences immediately
-    if (isPlaying || isPaused) {
-      const systemVoiceId = friendlyName && availableVoices.length > 0
-        ? mapFriendlyVoiceToSystemId(friendlyName, availableVoices)
-        : undefined;
-      
-      // Get rate multiplier for tone variation
-      const rateMultiplier = friendlyName ? getVoiceRateMultiplier(friendlyName) : 1.0;
-      const finalRate = ttsSpeed * rateMultiplier;
-      
-      const preferences: TTSPreferences = {
-        voice: systemVoiceId,
-        rate: finalRate, // Speed * rate multiplier
-      };
-      
-      console.log('[TTS] Voice changed during playback, updating:', preferences);
-      await setPreferences(preferences);
+  const stopVoicePreview = async () => {
+    const wasPreviewing = previewingVoiceRef.current !== null;
+    previewGenerationRef.current += 1;
+    previewingVoiceRef.current = null;
+    setPreviewingVoiceId(null);
+    if (!wasPreviewing) return true;
+
+    try {
+      await Speech.stop();
+      return true;
+    } catch (previewError) {
+      console.warn('[TTS] Failed to stop voice preview:', previewError);
+      setTtsError('The voice preview could not be stopped. Please try again.');
+      return false;
     }
-    
-    saveTTSPreferences();
+  };
+
+  const closeVoicePicker = () => {
+    setShowVoicePicker(false);
+    void stopVoicePreview();
+  };
+
+  const previewVoice = async (voice: InstalledVoice) => {
+    if (isPlaying || (isPaused && Platform.OS !== 'android')) {
+      setTtsError('Pause story narration before previewing a voice.');
+      return;
+    }
+
+    const generation = ++previewGenerationRef.current;
+    if (previewingVoiceRef.current) {
+      previewingVoiceRef.current = null;
+      setPreviewingVoiceId(null);
+      try {
+        await Speech.stop();
+      } catch (previewError) {
+        console.warn('[TTS] Failed to stop previous voice preview:', previewError);
+        if (generation === previewGenerationRef.current) {
+          setTtsError('The previous voice preview could not be stopped.');
+        }
+        return;
+      }
+    }
+
+    if (generation !== previewGenerationRef.current || !showVoicePicker) return;
+
+    setTtsError('');
+    previewingVoiceRef.current = voice.identifier;
+    setPreviewingVoiceId(voice.identifier);
+    try {
+      Speech.speak('This is a preview of this voice.', {
+        voice: voice.identifier,
+        language: getVoiceLocale(voice.identifier, availableVoices),
+        rate: ttsSpeed,
+        pitch: profile?.tts_pitch ?? 1.0,
+        onDone: () => {
+          if (generation !== previewGenerationRef.current) return;
+          previewingVoiceRef.current = null;
+          setPreviewingVoiceId(null);
+        },
+        onStopped: () => {
+          if (generation !== previewGenerationRef.current) return;
+          previewingVoiceRef.current = null;
+          setPreviewingVoiceId(null);
+        },
+        onError: (previewError) => {
+          if (generation !== previewGenerationRef.current) return;
+          previewingVoiceRef.current = null;
+          setPreviewingVoiceId(null);
+          console.warn('[TTS] Voice preview failed:', previewError);
+          setTtsError('This voice preview could not be played. Try another voice.');
+        },
+      });
+    } catch (previewError) {
+      if (generation === previewGenerationRef.current) {
+        previewingVoiceRef.current = null;
+        setPreviewingVoiceId(null);
+        console.warn('[TTS] Voice preview failed to start:', previewError);
+        setTtsError('This voice preview could not be played. Try another voice.');
+      }
+    }
+  };
+
+  const handleVoiceSelect = async (voiceId: string) => {
+    const selected = availableVoices.find((voice) => voice.identifier === voiceId);
+    if (!selected || getVoiceLanguageCode(selected.language) !== 'en') {
+      setTtsError('That voice is not available on this device.');
+      return;
+    }
+
+    const previewStopped = await stopVoicePreview();
+    if (!previewStopped) return;
+    setTtsVoiceId(voiceId);
+    setShowVoicePicker(false);
+    const preferences: TTSPreferences = {
+      voice: voiceId,
+      language: getVoiceLocale(voiceId, availableVoices),
+      rate: ttsSpeed,
+      pitch: profile?.tts_pitch ?? 1.0,
+    };
+
+    // Apply immediately so active narration restarts with this exact voice.
+    applyTTSPreferences(preferences);
+    await saveTTSPreferences(voiceId, ttsSpeed);
   };
 
   const toggleFavorite = async () => {
@@ -490,8 +597,8 @@ export default function StoryScreen() {
       if (dbError) throw dbError;
 
       setStory({ ...story, image_url: imageUrl });
-    } catch (e: any) {
-      setImageError(e?.message || 'Failed to regenerate image');
+    } catch {
+      setImageError('We couldn’t make a cover image right now. Your story is still safe—please try again later.');
     } finally {
       setRegenLoading(false);
     }
@@ -499,16 +606,20 @@ export default function StoryScreen() {
 
   if (loading) {
     return (
-      <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#007AFF" />
+      <View style={[styles.centerContainer, isDark && { backgroundColor: '#0B1220' }]}>
+        <ActivityIndicator size="large" color={isDark ? '#60A5FA' : '#007AFF'} />
+        <Text style={[styles.loadingText, isDark && { color: '#9CA3AF' }]}>Opening your story…</Text>
       </View>
     );
   }
 
   if (error || !story) {
     return (
-      <View style={styles.centerContainer}>
-        <Text style={styles.errorText}>{error || 'Story not found'}</Text>
+      <View style={[styles.centerContainer, isDark && { backgroundColor: '#0B1220' }]}>
+        <Text style={[styles.errorText, isDark && { color: '#FCA5A5' }]}>{error || 'Story not found'}</Text>
+        <TouchableOpacity style={styles.retryLoadButton} onPress={loadStory}>
+          <Text style={styles.retryLoadText}>Try again</Text>
+        </TouchableOpacity>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Text style={styles.backButtonText}>Go Back</Text>
         </TouchableOpacity>
@@ -516,9 +627,17 @@ export default function StoryScreen() {
     );
   }
 
-    const selectedVoiceDisplay = ttsVoiceFriendly 
-      ? `${ttsVoiceFriendly} – ${getVoiceProfiles().find(v => v.id === ttsVoiceFriendly)?.description || ''}`
-      : 'Default';
+    const selectedVoice = availableVoices.find((voice) => voice.identifier === ttsVoiceId);
+    const voiceGroups = groupInstalledVoices(availableVoices, ttsVoiceId);
+    const selectedVoiceGroup = voiceGroups.find((group) =>
+      group.voices.some(({ voice }) => voice.identifier === selectedVoice?.identifier)
+    );
+    const selectedVoiceLabel = selectedVoiceGroup?.voices.find(
+      ({ voice }) => voice.identifier === selectedVoice?.identifier
+    )?.label;
+    const selectedVoiceDisplay = selectedVoice && selectedVoiceGroup && selectedVoiceLabel
+      ? `${selectedVoiceGroup.label} · ${selectedVoiceLabel}`
+      : 'System default';
 
   return (
     <View style={[styles.container, isDark && { backgroundColor: '#0B1220' }]}>
@@ -540,13 +659,25 @@ export default function StoryScreen() {
         </View>
       </View>
 
-      <ScrollView style={styles.content}>
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
         {story.image_url && (
           <Image source={{ uri: story.image_url }} style={styles.image} />
         )}
 
+        {!story.image_url && (
+          <View style={[styles.imagePlaceholder, isDark && { backgroundColor: '#172033', borderColor: '#334155' }]}>
+            <ImageIcon size={34} color={isDark ? '#60A5FA' : '#6366F1'} />
+            <Text style={[styles.imagePlaceholderTitle, isDark && { color: '#E5E7EB' }]}>Your story is ready</Text>
+            <Text style={[styles.imagePlaceholderText, isDark && { color: '#9CA3AF' }]}>A cover image is unavailable right now. You can try again whenever you like.</Text>
+          </View>
+        )}
+
         {imageError ? (
-          <Text style={styles.imageErrorText}>{imageError}</Text>
+          <Text style={[styles.imageErrorText, isDark && { color: '#FCA5A5' }]}>{imageError}</Text>
         ) : null}
 
         <View style={styles.imageActions}>
@@ -621,6 +752,7 @@ export default function StoryScreen() {
           <Settings size={24} color="#fff" />
         </TouchableOpacity>
       </View>
+      {ttsError ? <Text style={[styles.ttsError, isDark && { color: '#FCA5A5', backgroundColor: '#3F1D2A' }]}>{ttsError}</Text> : null}
 
       {/* TTS Settings Modal */}
       <Modal
@@ -631,7 +763,7 @@ export default function StoryScreen() {
       >
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, isDark && { backgroundColor: '#0F172A' }]}>
-            <View style={styles.modalHeader}>
+            <View style={[styles.modalHeader, isDark && { borderBottomColor: '#334155' }]}>
               <Text style={[styles.modalTitle, isDark && { color: '#F3F4F6' }]}>TTS Settings</Text>
               <TouchableOpacity onPress={() => setShowTTSSettings(false)}>
                 <X size={24} color={isDark ? '#9CA3AF' : '#8E8E93'} />
@@ -644,7 +776,10 @@ export default function StoryScreen() {
                 <Text style={[styles.settingLabel, isDark && { color: '#F3F4F6' }]}>Voice</Text>
                 <TouchableOpacity
                   style={[styles.voicePicker, isDark && { backgroundColor: '#1E293B', borderColor: '#334155' }]}
-                  onPress={() => setShowVoicePicker(true)}
+                  onPress={() => {
+                    setTtsError('');
+                    setShowVoicePicker(true);
+                  }}
                 >
                   <Text style={[styles.voicePickerText, isDark && { color: '#E5E7EB' }]}>
                     {selectedVoiceDisplay}
@@ -681,79 +816,129 @@ export default function StoryScreen() {
         visible={showVoicePicker}
         animationType="slide"
         transparent={true}
-        onRequestClose={() => setShowVoicePicker(false)}
+        statusBarTranslucent
+        onRequestClose={closeVoicePicker}
       >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, isDark && { backgroundColor: '#0F172A' }]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, isDark && { color: '#F3F4F6' }]}>Select Voice</Text>
-              <TouchableOpacity onPress={() => setShowVoicePicker(false)}>
-                <X size={24} color={isDark ? '#9CA3AF' : '#8E8E93'} />
+        <View style={styles.voicePickerOverlay}>
+          <TouchableOpacity
+            style={styles.voicePickerBackdrop}
+            activeOpacity={1}
+            onPress={closeVoicePicker}
+            accessibilityLabel="Close voice picker"
+          />
+          <View
+            style={[
+              styles.voicePickerSheet,
+              { maxHeight: Math.min(760, windowHeight * 0.92) },
+              isDark && { backgroundColor: '#0F172A' },
+            ]}
+          >
+            <View style={styles.voiceSheetHandle} />
+            <View style={styles.voiceSheetHeader}>
+              <View style={styles.voiceSheetHeading}>
+                <Text style={[styles.voiceSheetTitle, isDark && { color: '#F3F4F6' }]}>
+                  Choose a voice
+                </Text>
+                <Text style={[styles.voiceSheetSubtitle, isDark && { color: '#9CA3AF' }]}>
+                  Installed voices for your device
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={closeVoicePicker}
+                style={[styles.voiceSheetClose, isDark && { backgroundColor: '#1E293B' }]}
+                accessibilityRole="button"
+                accessibilityLabel="Close voice picker"
+              >
+                <X size={21} color={isDark ? '#CBD5E1' : '#64748B'} />
               </TouchableOpacity>
             </View>
-            <FlatList
-              data={getVoiceProfiles()}
-              keyExtractor={(item) => item.id}
-              renderItem={({ item }) => {
-                const isSelected = ttsVoiceFriendly === item.id;
-                
-                return (
-                  <TouchableOpacity
-                    style={[
-                      styles.voiceItem,
-                      isSelected && styles.voiceItemSelected,
-                      isDark && { backgroundColor: '#1E293B' },
-                      isSelected && isDark && { backgroundColor: '#3B82F6' }
-                    ]}
-                    onPress={() => handleVoiceSelect(item.id)}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text
-                        style={[
-                          styles.voiceItemText,
-                          isDark && { color: '#E5E7EB' },
-                          isSelected && styles.voiceItemTextSelected,
-                          isSelected && isDark && { color: '#fff' }
-                        ]}
-                      >
-                        {item.name}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.voiceItemDescription,
-                          isDark && { color: '#9CA3AF' },
-                          isSelected && isDark && { color: '#E0E7FF' }
-                        ]}
-                      >
-                        {item.description}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                );
-              }}
-              ListHeaderComponent={
-                <TouchableOpacity
-                  style={[
-                    styles.voiceItem,
-                    !ttsVoiceFriendly && styles.voiceItemSelected,
-                    isDark && { backgroundColor: '#1E293B' },
-                    !ttsVoiceFriendly && isDark && { backgroundColor: '#3B82F6' }
-                  ]}
-                  onPress={() => handleVoiceSelect('')}
-                >
-                  <Text
-                    style={[
-                      styles.voiceItemText,
-                      isDark && { color: '#E5E7EB' },
-                      !ttsVoiceFriendly && styles.voiceItemTextSelected,
-                      !ttsVoiceFriendly && isDark && { color: '#fff' }
-                    ]}
-                  >
-                    Default
+
+            {ttsError ? (
+              <Text style={[styles.voicePreviewError, isDark && { color: '#FCA5A5' }]}>{ttsError}</Text>
+            ) : null}
+
+            <ScrollView
+              style={styles.voiceList}
+              contentContainerStyle={styles.voiceListContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {voiceGroups.map((group) => (
+                <View key={group.key} style={styles.voiceLanguageGroup}>
+                  <Text style={[styles.voiceLanguageTitle, isDark && { color: '#F3F4F6' }]}>
+                    {group.label}
                   </Text>
-                </TouchableOpacity>
-              }
-            />
+                  {group.voices.length === 0 ? (
+                    <Text style={[styles.voiceEmptyText, isDark && { color: '#94A3B8' }]}>
+                      No installed voices available for this language
+                    </Text>
+                  ) : null}
+                  {group.voices.map(({ voice, label }) => {
+                    const isSelected = ttsVoiceId === voice.identifier;
+                    const isPreviewing = previewingVoiceId === voice.identifier;
+                    return (
+                      <View
+                        key={voice.identifier}
+                        style={[
+                          styles.voiceItem,
+                          isSelected && styles.voiceItemSelected,
+                          isDark && styles.voiceItemDark,
+                          isSelected && isDark && styles.voiceItemSelectedDark,
+                        ]}
+                      >
+                        <TouchableOpacity
+                          style={styles.voiceItemCopy}
+                          onPress={() => handleVoiceSelect(voice.identifier)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isSelected }}
+                        >
+                          <Text style={[
+                            styles.voiceItemText,
+                            isDark && { color: '#E5E7EB' },
+                            isSelected && styles.voiceItemTextSelected,
+                            isSelected && isDark && { color: '#BFDBFE' },
+                          ]}>
+                            {label}
+                          </Text>
+                          {isSelected ? (
+                            <Text style={[styles.voiceItemDescription, isDark && { color: '#BFDBFE' }]}>
+                              Currently selected
+                            </Text>
+                          ) : null}
+                        </TouchableOpacity>
+                        <View style={styles.voiceItemActions}>
+                          {isSelected ? <Check size={19} color="#2563EB" /> : null}
+                          <TouchableOpacity
+                            style={[
+                              styles.voicePreviewButton,
+                              isDark && styles.voicePreviewButtonDark,
+                              (isPlaying || (isPaused && Platform.OS !== 'android')) && styles.voicePreviewButtonDisabled,
+                            ]}
+                            onPress={() => void previewVoice(voice)}
+                            disabled={isPlaying || (isPaused && Platform.OS !== 'android')}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Preview ${label}`}
+                          >
+                            {isPreviewing ? (
+                              <ActivityIndicator size="small" color="#2563EB" />
+                            ) : (
+                              <Play size={16} color={isDark ? '#BFDBFE' : '#2563EB'} fill={isDark ? '#BFDBFE' : '#2563EB'} />
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              ))}
+
+              {isPlaying || (isPaused && Platform.OS !== 'android') ? (
+                <Text style={[styles.voicePreviewHint, isDark && { color: '#94A3B8' }]}>
+                  {isPlaying
+                    ? 'Pause story narration before previewing installed voices.'
+                    : 'Resume story narration before previewing installed voices.'}
+                </Text>
+              ) : null}
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -771,6 +956,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
+  },
+  loadingText: {
+    marginTop: 12,
+    color: '#6B7280',
+    fontSize: 15,
   },
   header: {
     flexDirection: 'row',
@@ -793,6 +983,9 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
   },
+  scrollContent: {
+    paddingBottom: 16,
+  },
   image: {
     width: '100%',
     aspectRatio: 1,
@@ -801,6 +994,28 @@ const styles = StyleSheet.create({
   imageActions: {
     paddingHorizontal: 24,
     paddingVertical: 16,
+  },
+  imagePlaceholder: {
+    margin: 20,
+    padding: 24,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E0E7FF',
+    backgroundColor: '#F5F7FF',
+    alignItems: 'center',
+  },
+  imagePlaceholderTitle: {
+    color: '#1F2937',
+    fontSize: 17,
+    fontWeight: '700',
+    marginTop: 10,
+  },
+  imagePlaceholderText: {
+    color: '#64748B',
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+    marginTop: 6,
   },
   regenButton: {
     backgroundColor: '#6366F1',
@@ -849,14 +1064,14 @@ const styles = StyleSheet.create({
     color: '#1976D2',
   },
   storyContent: {
-    paddingHorizontal: 24,
-    paddingBottom: 100,
+    paddingHorizontal: 22,
+    paddingBottom: 32,
   },
   storyText: {
-    fontSize: 16,
-    lineHeight: 26,
+    fontSize: 17,
+    lineHeight: 29,
     color: '#3C3C43',
-    marginBottom: 16,
+    marginBottom: 20,
     textAlign: 'left',
   },
   controls: {
@@ -904,6 +1119,27 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 8,
   },
+  retryLoadButton: {
+    borderWidth: 1,
+    borderColor: '#007AFF',
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  retryLoadText: {
+    color: '#007AFF',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  ttsError: {
+    color: '#B91C1C',
+    backgroundColor: '#FEF2F2',
+    textAlign: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    fontSize: 13,
+  },
   backButtonText: {
     color: '#fff',
     fontSize: 16,
@@ -913,6 +1149,76 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'flex-end',
+  },
+  voicePickerOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(15, 23, 42, 0.48)',
+  },
+  voicePickerBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  voicePickerSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingBottom: 16,
+    overflow: 'hidden',
+  },
+  voiceSheetHandle: {
+    alignSelf: 'center',
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#CBD5E1',
+    marginTop: 10,
+    marginBottom: 5,
+  },
+  voiceSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 22,
+    paddingTop: 12,
+    paddingBottom: 16,
+  },
+  voiceSheetHeading: {
+    flex: 1,
+  },
+  voiceSheetTitle: {
+    color: '#0F172A',
+    fontSize: 23,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  voiceSheetSubtitle: {
+    color: '#64748B',
+    fontSize: 13,
+    marginTop: 4,
+  },
+  voiceSheetClose: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 12,
+  },
+  voicePreviewError: {
+    color: '#B91C1C',
+    fontSize: 13,
+    lineHeight: 18,
+    paddingHorizontal: 22,
+    paddingTop: 6,
+  },
+  voiceList: {
+    flexShrink: 1,
+  },
+  voiceListContent: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 14,
   },
   modalContent: {
     backgroundColor: '#fff',
@@ -970,25 +1276,87 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#1C1C1E',
   },
+  voiceLanguageGroup: {
+    marginTop: 18,
+  },
+  voiceLanguageTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 9,
+    letterSpacing: -0.15,
+  },
   voiceItem: {
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E5E5EA',
+    minHeight: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    marginBottom: 7,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
   },
   voiceItemSelected: {
-    backgroundColor: '#E3F2FD',
+    borderColor: '#93C5FD',
+    backgroundColor: '#EFF6FF',
+  },
+  voiceItemDark: {
+    borderColor: '#334155',
+    backgroundColor: '#172033',
+  },
+  voiceItemSelectedDark: {
+    borderColor: '#3B82F6',
+    backgroundColor: '#172B4D',
+  },
+  voiceItemCopy: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingRight: 10,
   },
   voiceItemText: {
-    fontSize: 16,
-    color: '#1C1C1E',
-  },
-  voiceItemTextSelected: {
-    color: '#007AFF',
+    fontSize: 15,
+    color: '#1E293B',
     fontWeight: '600',
   },
+  voiceItemTextSelected: {
+    color: '#1D4ED8',
+  },
   voiceItemDescription: {
-    fontSize: 14,
-    color: '#8E8E93',
-    marginTop: 4,
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 3,
+  },
+  voiceItemActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  voicePreviewButton: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 19,
+    backgroundColor: '#EFF6FF',
+  },
+  voicePreviewButtonDark: {
+    backgroundColor: '#1E3A5F',
+  },
+  voicePreviewButtonDisabled: {
+    opacity: 0.45,
+  },
+  voiceEmptyText: {
+    color: '#64748B',
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 6,
+  },
+  voicePreviewHint: {
+    color: '#64748B',
+    fontSize: 12,
+    textAlign: 'center',
+    paddingTop: 12,
   },
 });

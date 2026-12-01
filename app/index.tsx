@@ -2,9 +2,11 @@ import { useEffect } from 'react';
 import { View, StyleSheet, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/contexts/AuthContext';
+import { useTheme } from '@/contexts/ThemeContext';
 
 export default function Index() {
   const { session, loading } = useAuth();
+  const { isDark } = useTheme();
   const router = useRouter();
 
   useEffect(() => {
@@ -18,8 +20,8 @@ export default function Index() {
   }, [session, loading]);
 
   return (
-    <View style={styles.container}>
-      <ActivityIndicator size="large" color="#007AFF" />
+    <View style={[styles.container, isDark && { backgroundColor: '#0B1220' }]}>
+      <ActivityIndicator size="large" color={isDark ? '#60A5FA' : '#007AFF'} />
     </View>
   );
 }
