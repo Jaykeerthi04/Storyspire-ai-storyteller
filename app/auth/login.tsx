@@ -65,7 +65,7 @@ export default function Login() {
         </View>
 
         <View style={styles.form}>
-          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {error ? <Text style={[styles.error, isDark && { backgroundColor: '#3F1D2A', color: '#FCA5A5' }]}>{error}</Text> : null}
 
           <TextInput
             style={[styles.input, isDark && { backgroundColor: '#0F172A', borderColor: '#1F2937', color: '#F3F4F6' }]}

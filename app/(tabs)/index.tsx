@@ -19,28 +19,8 @@ import { generateStoryOpenRouter } from '@/services/openrouter';
 import { getImagePromptFromStory } from '@/services/image-brief';
 import { supabase } from '@/lib/supabase';
 import { AudienceMode } from '@/types/database';
+import { isMeaningfulStoryPrompt } from '@/lib/storyPrompt';
 import { Sparkles, Baby, User } from 'lucide-react-native';
-
-function extractKeyTerms(text: string): string {
-  const cleaned = (text || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return '';
-  const stop = new Set([
-    'a','an','the','in','on','at','for','of','to','and','or','but','with','about','from','by','into','over','after','before','between','through','during','without','within','along','across','behind','beyond','under','above','again','further','then','once','here','there','when','where','why','how','all','any','both','each','few','more','most','other','some','such','no','nor','not','only','own','same','so','than','too','very','can','will','just','is','was','are','were','be','been','being','have','has','had','do','does','did','i','you','he','she','it','we','they','me','him','her','them','my','your','his','its','our','their','this','that','these','those','story','tale','narrative'
-  ]);
-  const tokens = cleaned.split(' ');
-  const words = tokens.filter(w => w.length > 3 && !stop.has(w));
-  const freq: Record<string, number> = {};
-  for (const w of words) freq[w] = (freq[w] || 0) + 1;
-  const top = Object.entries(freq)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
-    .map(([w]) => w);
-  return top.join(' ');
-}
 
 function needsRefinement(content: string, topic: string): boolean {
   const contentLower = (content || '').toLowerCase();
@@ -79,8 +59,9 @@ export default function Home() {
 
   const handleGenerateStory = async () => {
     if (loading || submittingRef.current) return;
-    if (!prompt.trim()) {
-      setError('Please enter a story idea');
+    const storyIdea = prompt.trim();
+    if (!isMeaningfulStoryPrompt(storyIdea)) {
+      setError('Please enter a story idea using at least one letter or number.');
       return;
     }
 
@@ -96,15 +77,13 @@ export default function Home() {
     setImageWarning('');
 
     try {
-      const terms = extractKeyTerms(prompt);
-      const enforcedPrompt = `Topic: "${prompt}". Key terms: ${terms || '(no specific terms)'}. Include the exact phrase "${prompt}" in the opening section. Keep the entire story strictly about "${prompt}".`;
       let story;
       try {
-        story = await generateStory(enforcedPrompt, audienceMode);
+        story = await generateStory(storyIdea, audienceMode);
       } catch (e: any) {
         console.error('Gemini API error:', e);
         try {
-          story = await generateStoryOpenRouter(enforcedPrompt, audienceMode);
+          story = await generateStoryOpenRouter(storyIdea, audienceMode);
         } catch (openRouterError: any) {
           console.error('Story fallback error:', openRouterError);
           throw new Error(e?.message || openRouterError?.message || 'Failed to generate story. Please try again.');
@@ -114,15 +93,17 @@ export default function Home() {
         throw new Error('Invalid story response. Please try again.');
       }
 
-      if (needsRefinement(story.content, prompt)) {
+      if (needsRefinement(story.content, storyIdea)) {
         setGenerationStage('Polishing the story…');
         const refinePrompt = `STRICT REWRITE.
 
-Topic (verbatim): "${prompt}"
+Topic (verbatim): "${storyIdea}"
 Requirements:
-1) Keep the story strictly about "${prompt}" in every section.
-2) Mention the exact phrase "${prompt}" in the opening.
-3) Preserve or exceed the required length for ${audienceMode === 'child' ? 'child' : 'adult'} mode.
+1) Keep the story strictly about "${storyIdea}" in every section.
+2) Mention the exact phrase "${storyIdea}" in the opening.
+3) ${audienceMode === 'child'
+  ? 'Write 100-150 words in 5-8 short paragraphs, with simple language, a reassuring ending, and one gentle positive lesson.'
+  : 'Target approximately 400-600 words with a complete adult-oriented narrative.'}
 4) Return JSON with fields "title" and "content" only.
 
 Rewrite the following story to fully align with the topic while preserving narrative quality:
@@ -145,7 +126,7 @@ ${story.content}`;
       let imageUrl: string | null = null;
       try {
         setGenerationStage('Creating a cover image…');
-        const derivedImagePrompt = await getImagePromptFromStory(prompt, story.content, audienceMode);
+        const derivedImagePrompt = await getImagePromptFromStory(storyIdea, story.content, audienceMode);
         if (!derivedImagePrompt) throw new Error('Failed to derive image prompt from story');
         imageUrl = await generateStoryImage(derivedImagePrompt);
       } catch (imgErr: any) {
@@ -165,7 +146,7 @@ ${story.content}`;
         .insert({
           user_id: user.id,
           title: story.title,
-          prompt: prompt,
+          prompt: storyIdea,
           content: story.content,
           audience_mode: audienceMode,
           image_url: imageUrl,
@@ -204,7 +185,7 @@ ${story.content}`;
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
     <ScrollView
-      style={styles.container}
+      style={[styles.container, isDark && { backgroundColor: '#0B1220' }]}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
@@ -277,14 +258,18 @@ ${story.content}`;
         />
 
         {error ? (
-          <View style={styles.errorCard}>
-            <Text style={styles.error}>{error}</Text>
+          <View style={[styles.errorCard, isDark && { backgroundColor: '#3F1D2A' }]}>
+            <Text style={[styles.error, isDark && { color: '#FCA5A5' }]}>{error}</Text>
             <TouchableOpacity style={styles.retryButton} onPress={handleGenerateStory}>
               <Text style={styles.retryButtonText}>Try again</Text>
             </TouchableOpacity>
           </View>
         ) : null}
-        {imageWarning ? <Text style={styles.imageWarning}>{imageWarning}</Text> : null}
+        {imageWarning ? (
+          <Text style={[styles.imageWarning, isDark && { backgroundColor: '#422006', color: '#FDE68A' }]}>
+            {imageWarning}
+          </Text>
+        ) : null}
 
         {loading ? (
           <View style={[styles.progressCard, isDark && { backgroundColor: '#1E293B' }]}>
@@ -478,4 +463,3 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
 });
-

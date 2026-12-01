@@ -20,9 +20,16 @@ module.exports = {
       favicon: './assets/images/favicon.png',
     },
     plugins: ['expo-router', 'expo-font', 'expo-web-browser'],
+    android: {
+      package: 'com.storyspire.app',
+    },
     experiments: {
       typedRoutes: true,
     },
+    extra: {
+      eas: {
+        projectId: 'bc9bf621-2f51-4aee-aba4-173075af8ff7',
+      },
+    },
   },
 };
-

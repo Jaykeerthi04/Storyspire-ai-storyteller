@@ -1,5 +1,12 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { isBodyWithinLimit, MAX_REQUEST_BODY_BYTES, validateAiRequest } from './validation.ts';
+import { buildStoryPrompt } from './story-prompt.ts';
+import {
+  normalizeProviderError,
+  providerFailureLog,
+  providerHttpError,
+  ProviderRequestError,
+} from './provider-diagnostics.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -32,16 +39,27 @@ const parseStory = (text: string) => {
   return { title: (lines[0] || 'Your Story').replace(/^#\s*/, '').slice(0, 120).trim() || 'Your Story', content: lines.slice(1).join('\n').trim() || cleaned };
 };
 
-const storyPrompt = (prompt: string, audienceMode: string) => {
-  const child = audienceMode === 'child';
-  return `Write a complete, engaging ${child ? 'children\'s (ages 5-12)' : 'adult'} story about the following topic. ${child ? 'Use simple vocabulary and write at least 800 words.' : 'Use rich vocabulary and write at least 1200 words.'} Include a clear beginning, middle, and satisfying end. Mention the exact topic in the opening section.\n\nTopic: "${prompt}"\n\nReturn strict JSON only: {"title":"...","content":"..."}`;
-};
-
 async function geminiText(prompt: string, apiKey: string) {
   const response = await providerFetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(apiKey)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.8, topK: 40, topP: 0.95, maxOutputTokens: 4096 } }) });
-  if (!response.ok) throw new Error(providerMessage(response.status));
-  const text = getText(await response.json());
-  if (!text) throw new Error('The AI provider returned an empty response.');
+  if (!response.ok) throw await providerHttpError(response, 'Gemini', apiKey, providerMessage(response.status));
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    throw new ProviderRequestError({
+      provider: 'Gemini',
+      status: response.status,
+      code: 'INVALID_JSON_RESPONSE',
+      message: 'Provider returned an invalid JSON response.',
+    });
+  }
+  const text = getText(data);
+  if (!text) throw new ProviderRequestError({
+    provider: 'Gemini',
+    status: response.status,
+    code: 'EMPTY_RESPONSE',
+    message: 'Provider returned an empty response.',
+  });
   return text;
 }
 
@@ -51,11 +69,33 @@ async function openRouterText(prompt: string, apiKey: string, system: string, ma
   for (const model of models) {
     try {
       const response = await providerFetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ model, temperature: 0.3, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }] }) });
-      if (!response.ok) throw new Error(providerMessage(response.status));
-      const text = (await response.json())?.choices?.[0]?.message?.content;
+      if (!response.ok) throw await providerHttpError(response, 'OpenRouter', apiKey, providerMessage(response.status), model);
+      let data: unknown;
+      try {
+        data = await response.json();
+      } catch {
+        throw new ProviderRequestError({
+          provider: 'OpenRouter',
+          model,
+          status: response.status,
+          code: 'INVALID_JSON_RESPONSE',
+          message: 'Provider returned an invalid JSON response.',
+        });
+      }
+      const text = (data as { choices?: Array<{ message?: { content?: unknown } }> })?.choices?.[0]?.message?.content;
       if (typeof text === 'string' && text.trim()) return text.trim();
-      throw new Error('The AI provider returned an empty response.');
-    } catch (error) { lastError = error instanceof Error ? error : new Error('The AI provider failed.'); }
+      throw new ProviderRequestError({
+        provider: 'OpenRouter',
+        model,
+        status: response.status,
+        code: 'EMPTY_RESPONSE',
+        message: 'Provider returned an empty response.',
+      });
+    } catch (error) {
+      const failure = normalizeProviderError(error, 'OpenRouter', apiKey, model);
+      console.error('Story provider attempt failed', providerFailureLog(failure, 'OPENROUTER_API_KEY', true));
+      lastError = failure;
+    }
   }
   throw lastError || new Error('The AI provider failed.');
 }
@@ -69,8 +109,32 @@ function toBase64(bytes: Uint8Array) {
 
 async function pollinationsImage(prompt: string, apiKey: string) {
   const url = `https://gen.pollinations.ai/image/${encodeURIComponent(prompt.trim().slice(0, 500))}?key=${encodeURIComponent(apiKey)}&width=1024&height=1024&model=flux&nologo=true&seed=${crypto.getRandomValues(new Uint32Array(1))[0]}`;
-  const response = await providerFetch(url);
-  if (!response.ok) throw new Error(providerMessage(response.status));
+  let response: Response;
+  try {
+    response = await providerFetch(url);
+  } catch (error) {
+    if ((error as { name?: string })?.name === 'AbortError') {
+      throw new Error('Pollinations request timed out after 25 seconds.');
+    }
+    throw error;
+  }
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const encodedApiKey = encodeURIComponent(apiKey);
+      detail = (await response.text())
+        .replaceAll(apiKey, '[redacted]')
+        .replaceAll(encodedApiKey, '[redacted]')
+        .replace(/https?:\/\/\S+/gi, '[url]')
+        .replace(/[A-Za-z0-9_-]{24,}/g, '[redacted]')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 200);
+    } catch {
+      // Use the status-only message when the provider body cannot be read.
+    }
+    throw new Error(`Pollinations returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+  }
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length < 100) throw new Error('The image provider returned an empty image.');
   return `data:image/png;base64,${toBase64(bytes)}`;
@@ -129,7 +193,11 @@ Deno.serve(async (request) => {
       p_action: quotaAction,
     });
     if (quotaError) {
-      console.error('AI quota check failed', { userId: user.id, code: quotaError.code });
+      console.error('AI quota check failed', {
+        userId: user.id,
+        code: quotaError.code,
+        message: quotaError.message,
+      });
       return fail('The AI service is temporarily unavailable. Please try again.', 503);
     }
     if (!quotaAllowed) return fail('Daily AI generation limit reached. Please try again tomorrow.', 429);
@@ -138,11 +206,35 @@ Deno.serve(async (request) => {
     const openRouterKey = Deno.env.get('OPENROUTER_API_KEY');
 
     if (action === 'story') {
-      const textPrompt = storyPrompt(prompt, audienceMode!);
-      const errors: string[] = [];
-      if (geminiKey) try { return json(parseStory(await geminiText(textPrompt, geminiKey))); } catch (error) { errors.push(error instanceof Error ? error.message : 'Gemini failed'); }
-      if (openRouterKey) try { return json(parseStory(await openRouterText(textPrompt, openRouterKey, 'You are a precise story-writing assistant. Return strict JSON with title and content only.', 4000))); } catch (error) { errors.push(error instanceof Error ? error.message : 'OpenRouter failed'); }
-      console.error('Story generation failed', { userId: user.id, errors });
+      const textPrompt = buildStoryPrompt(prompt, audienceMode!);
+      console.info('Story provider configuration', {
+        providers: [
+          { provider: 'Gemini', envVar: 'GEMINI_API_KEY', envConfigured: Boolean(geminiKey) },
+          { provider: 'OpenRouter', envVar: 'OPENROUTER_API_KEY', envConfigured: Boolean(openRouterKey) },
+        ],
+        order: ['Gemini', 'OpenRouter'],
+      });
+      if (geminiKey) {
+        try {
+          return json(parseStory(await geminiText(textPrompt, geminiKey)));
+        } catch (error) {
+          const failure = normalizeProviderError(error, 'Gemini', geminiKey);
+          console.error('Story provider attempt failed', providerFailureLog(failure, 'GEMINI_API_KEY', true));
+        }
+      }
+      if (openRouterKey) {
+        try {
+          return json(parseStory(await openRouterText(textPrompt, openRouterKey, 'You are a precise story-writing assistant. Return strict JSON with title and content only.', 4000)));
+        } catch {
+          // Each OpenRouter model attempt is logged inside openRouterText.
+        }
+      }
+      console.error('Story generation failed', {
+        providerConfiguration: {
+          GEMINI_API_KEY: Boolean(geminiKey),
+          OPENROUTER_API_KEY: Boolean(openRouterKey),
+        },
+      });
       return fail('Story generation is temporarily unavailable. Please try again shortly.', 503);
     }
 
@@ -155,13 +247,24 @@ Deno.serve(async (request) => {
     }
 
     if (action === 'image') {
-      const attempts: Array<() => Promise<string>> = [];
+      const attempts: Array<{ name: string; generate: () => Promise<string> }> = [];
       const pollinationsKey = Deno.env.get('POLLINATIONS_API_KEY');
       const stabilityKey = Deno.env.get('STABILITY_API_KEY');
-      if (pollinationsKey) attempts.push(() => pollinationsImage(prompt, pollinationsKey));
-      if (geminiKey) attempts.push(() => geminiImage(prompt, geminiKey));
-      if (stabilityKey) attempts.push(() => stabilityImage(prompt, stabilityKey));
-      for (const attempt of attempts) try { return json({ imageUrl: await attempt() }); } catch { /* continue */ }
+      if (pollinationsKey) attempts.push({ name: 'Pollinations', generate: () => pollinationsImage(prompt, pollinationsKey) });
+      if (geminiKey) attempts.push({ name: 'Gemini', generate: () => geminiImage(prompt, geminiKey) });
+      if (stabilityKey) attempts.push({ name: 'Stability', generate: () => stabilityImage(prompt, stabilityKey) });
+      console.info('Image provider configuration', { providersConfigured: attempts.map((attempt) => attempt.name) });
+      for (const attempt of attempts) {
+        try {
+          return json({ imageUrl: await attempt.generate() });
+        } catch (error) {
+          console.error('Image provider failed', {
+            provider: attempt.name,
+            message: error instanceof Error ? error.message : 'Unknown error',
+          });
+        }
+      }
+      console.error('All image providers failed', { providersAttempted: attempts.map((attempt) => attempt.name) });
       return fail('Image generation is temporarily unavailable. You can try again from the story screen.', 503);
     }
 

@@ -65,8 +65,8 @@ export default function ForgotPassword() {
           <Text style={[styles.subtitle, isDark && { color: '#9CA3AF' }]}>Enter your email to receive a reset link.</Text>
         </View>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {info ? <Text style={styles.info}>{info}</Text> : null}
+        {error ? <Text style={[styles.error, isDark && { backgroundColor: '#3F1D2A', color: '#FCA5A5' }]}>{error}</Text> : null}
+        {info ? <Text style={[styles.info, isDark && { backgroundColor: '#123524', color: '#86EFAC' }]}>{info}</Text> : null}
 
         <TextInput
           style={[styles.input, isDark && { backgroundColor: '#0F172A', borderColor: '#1F2937', color: '#F3F4F6' }]}
@@ -78,7 +78,7 @@ export default function ForgotPassword() {
           keyboardType="email-address"
           editable={!loading}
         />
-        <TouchableOpacity style={[styles.buttonAlt, loading && styles.buttonDisabled]} onPress={() => sendPasswordReset(email)} disabled={loading}>
+        <TouchableOpacity style={[styles.buttonAlt, isDark && { backgroundColor: '#1D4ED8' }, loading && styles.buttonDisabled]} onPress={() => sendPasswordReset(email)} disabled={loading}>
           {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonAltText}>Send reset link</Text>}
         </TouchableOpacity>
 

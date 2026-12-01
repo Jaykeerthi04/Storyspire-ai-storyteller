@@ -4,8 +4,9 @@ import { buildCharacterOptions } from '@/lib/characterVoices';
 
 export interface TTSPreferences {
   voice?: string; // System voice identifier
+  language?: string;
   rate?: number;  // Speech rate (speed) - 0.5 to 2.5
-  // pitch removed - not used in UI
+  pitch?: number;
 }
 
 export interface TTSProgress {
@@ -20,6 +21,8 @@ let isPaused = false;
 let currentText = '';
 let chunks: string[] = [];
 let currentChunkIndex = 0;
+let currentChunkCharIndex = 0;
+let currentChunkTextOffset = 0;
 let sessionId = 0;
 let playbackResolve: (() => void) | null = null;
 let playbackPromise: Promise<void> | null = null;
@@ -28,7 +31,9 @@ let progressCallback: ((progress: TTSProgress) => void) | null = null;
 let chunkStartTime: number | null = null;
 let chunkStartPrefs: TTSPreferences | null = null;
 let overrideFirstChunk: string | null = null;
+let overrideFirstChunkOffset = 0;
 let isInitiatingPlayback = false; // Concurrency protection
+let pausedWithNativeApi = false;
 
 const MAX_CHUNK_LEN = 600;
 
@@ -80,14 +85,29 @@ function ensurePlaybackPromise(): Promise<void> {
   return playbackPromise;
 }
 
+function resolvePlayback() {
+  playbackResolve?.();
+  playbackResolve = null;
+  playbackPromise = null;
+}
+
+function resetPosition() {
+  currentChunkIndex = 0;
+  currentChunkCharIndex = 0;
+  currentChunkTextOffset = 0;
+  overrideFirstChunk = null;
+  overrideFirstChunkOffset = 0;
+  pausedWithNativeApi = false;
+}
+
 function speakChunkChain(startIndex: number, sid: number) {
   if (sid !== sessionId) return;
   if (startIndex >= chunks.length) {
     isPlaying = false;
     isPaused = false;
-    currentChunkIndex = 0;
+    resetPosition();
     updateProgress();
-    playbackResolve?.();
+    resolvePlayback();
     return;
   }
 
@@ -107,8 +127,13 @@ function speakChunkChain(startIndex: number, sid: number) {
   });
   
   const options: Speech.SpeechOptions = {
-    language: 'en-US',
+    language: prefs.language ?? 'en-US',
     rate: prefs.rate ?? 1.0, // Use rate directly (speed from UI)
+    pitch: prefs.pitch ?? 1.0,
+    onBoundary: (event: any) => {
+      if (sid !== sessionId || isPaused || typeof event?.charIndex !== 'number') return;
+      currentChunkCharIndex = currentChunkTextOffset + event.charIndex;
+    },
     onDone: () => {
       if (sid !== sessionId) return;
       if (isPaused) return;
@@ -117,13 +142,15 @@ function speakChunkChain(startIndex: number, sid: number) {
       chunkStartPrefs = null;
 
       if (startIndex + 1 < chunks.length) {
+        currentChunkCharIndex = 0;
+        currentChunkTextOffset = 0;
         speakChunkChain(startIndex + 1, sid);
       } else {
         isPlaying = false;
         isPaused = false;
-        currentChunkIndex = 0;
+        resetPosition();
         updateProgress();
-        playbackResolve?.();
+        resolvePlayback();
       }
     },
     onStopped: () => {
@@ -135,7 +162,7 @@ function speakChunkChain(startIndex: number, sid: number) {
 
       if (!isPaused) {
         updateProgress();
-        playbackResolve?.();
+        resolvePlayback();
       }
     },
     onError: () => {
@@ -146,7 +173,7 @@ function speakChunkChain(startIndex: number, sid: number) {
       chunkStartPrefs = null;
 
       updateProgress();
-      playbackResolve?.();
+      resolvePlayback();
     },
   };
 
@@ -160,10 +187,15 @@ function speakChunkChain(startIndex: number, sid: number) {
   
   // Determine text for this utterance; allow an override (remaining part of a chunk)
   let textToSpeak = chunks[startIndex] || '';
+  currentChunkTextOffset = 0;
   if (overrideFirstChunk && startIndex === currentChunkIndex) {
     textToSpeak = overrideFirstChunk;
+    currentChunkTextOffset = overrideFirstChunkOffset;
     // clear override after using it
     overrideFirstChunk = null;
+    overrideFirstChunkOffset = 0;
+  } else {
+    currentChunkCharIndex = 0;
   }
   
   // Safety check: ensure we have text to speak
@@ -192,7 +224,7 @@ export async function speakText(text: string, preferences?: TTSPreferences): Pro
   // Concurrency protection - prevent multiple simultaneous play initiations
   if (isInitiatingPlayback) {
     console.log('[TTS speakText] Already initiating playback - ignoring duplicate call');
-    return;
+    return playbackPromise || Promise.resolve();
   }
   
   isInitiatingPlayback = true;
@@ -216,8 +248,9 @@ export async function speakText(text: string, preferences?: TTSPreferences): Pro
       }
       
       // Reset to beginning for same text playback
-      currentChunkIndex = 0;
+      resetPosition();
       isPaused = false;
+      resolvePlayback();
       sessionId++;
       
       try {
@@ -227,6 +260,7 @@ export async function speakText(text: string, preferences?: TTSPreferences): Pro
       const sid = sessionId;
       const p = ensurePlaybackPromise();
       speakChunkChain(0, sid);
+      isInitiatingPlayback = false;
       return p;
     }
     
@@ -234,7 +268,8 @@ export async function speakText(text: string, preferences?: TTSPreferences): Pro
     console.log('[TTS speakText] NEW text detected - generating chunks ONCE');
     currentText = text;
     chunks = buildChunks(text);
-    currentChunkIndex = 0;
+    resolvePlayback();
+    resetPosition();
     isPaused = false;
     sessionId++;
     
@@ -251,24 +286,31 @@ export async function speakText(text: string, preferences?: TTSPreferences): Pro
     const sid = sessionId;
     const p = ensurePlaybackPromise();
     speakChunkChain(0, sid);
+    isInitiatingPlayback = false;
     return p;
   } finally {
     isInitiatingPlayback = false;
   }
 }
 
-export function pauseSpeech(): void {
+export async function pauseSpeech(): Promise<void> {
+  if (!isPlaying || isPaused) return;
   // Don't reset currentChunkIndex - preserve position for resume
   isPaused = true;
   isPlaying = false;
   if (Platform.OS !== 'android') {
     try {
-      Speech.pause();
+      await Speech.pause();
+      pausedWithNativeApi = true;
     } catch {
-      Speech.stop();
+      pausedWithNativeApi = false;
+      await Speech.stop();
     }
   } else {
-    Speech.stop();
+    // Android has no native pause/resume. Stop safely and resume from the last
+    // reported word boundary in the current chunk.
+    pausedWithNativeApi = false;
+    await Speech.stop();
   }
   updateProgress();
   console.log('[TTS pauseSpeech] Paused at chunk index:', currentChunkIndex, 'of', chunks.length);
@@ -278,7 +320,7 @@ export async function resumeSpeech(): Promise<void> {
   // Concurrency protection - prevent multiple simultaneous resume calls
   if (isInitiatingPlayback) {
     console.log('[TTS resumeSpeech] Already initiating playback - ignoring duplicate call');
-    return;
+    return playbackPromise || Promise.resolve();
   }
   
   if (!currentText || chunks.length === 0) {
@@ -293,31 +335,36 @@ export async function resumeSpeech(): Promise<void> {
     console.log('[TTS resumeSpeech] Resuming from chunk index:', resumeChunkIndex, 'of', chunks.length);
     console.log('[TTS resumeSpeech] isPaused:', isPaused, 'isPlaying:', isPlaying);
     
-    // Stop any existing speech first
-    try {
-      await Speech.stop();
-    } catch {}
-    
-    // Don't increment sessionId - we want to continue the same session
-    isPaused = false;
-    isPlaying = true;
-    
-    if (Platform.OS !== 'android') {
+    if (pausedWithNativeApi && Platform.OS !== 'android') {
       try {
+        isPaused = false;
+        isPlaying = true;
         await Speech.resume();
         updateProgress();
+        isInitiatingPlayback = false;
         return ensurePlaybackPromise();
       } catch {
-        // Resume failed, fall through to manual resume
+        // Resume failed, fall through to the tracked chunk position.
         console.log('[TTS resumeSpeech] Speech.resume() failed, using manual resume');
       }
     }
     
-    // Manual resume: continue from saved currentChunkIndex
-    // Use the current sessionId (don't increment) and the saved chunk index
-    const sid = sessionId;
+    // Manual resume is required on Android. It begins at the latest word
+    // boundary reported for the active chunk, not the beginning of the story.
+    const chunk = chunks[resumeChunkIndex] || '';
+    const offset = Math.max(0, Math.min(currentChunkCharIndex, chunk.length));
+    overrideFirstChunk = chunk.slice(offset);
+    overrideFirstChunkOffset = offset;
+    pausedWithNativeApi = false;
+    const sid = ++sessionId;
+    try {
+      await Speech.stop();
+    } catch {}
+    isPaused = false;
+    isPlaying = true;
     console.log('[TTS resumeSpeech] Calling speakChunkChain with saved index:', resumeChunkIndex, 'sessionId:', sid);
     speakChunkChain(resumeChunkIndex, sid);
+    isInitiatingPlayback = false;
     return ensurePlaybackPromise();
   } finally {
     isInitiatingPlayback = false;
@@ -328,7 +375,7 @@ export async function restartSpeech(text: string, preferences?: TTSPreferences):
   // Concurrency protection
   if (isInitiatingPlayback) {
     console.log('[TTS restartSpeech] Already initiating playback - ignoring duplicate call');
-    return;
+    return playbackPromise || Promise.resolve();
   }
   
   isInitiatingPlayback = true;
@@ -339,7 +386,8 @@ export async function restartSpeech(text: string, preferences?: TTSPreferences):
     // ALWAYS regenerate chunks on restart
     currentText = text;
     chunks = buildChunks(text);
-    currentChunkIndex = 0;
+    resolvePlayback();
+    resetPosition();
     isPaused = false;
     sessionId++;
     
@@ -356,10 +404,24 @@ export async function restartSpeech(text: string, preferences?: TTSPreferences):
     const sid = sessionId;
     const p = ensurePlaybackPromise();
     speakChunkChain(0, sid);
+    isInitiatingPlayback = false;
     return p;
   } finally {
     isInitiatingPlayback = false;
   }
+}
+
+/** Stops narration, clears queued speech, and resets the next play to the beginning. */
+export async function stopSpeech(): Promise<void> {
+  sessionId++;
+  isPlaying = false;
+  isPaused = false;
+  resetPosition();
+  resolvePlayback();
+  try {
+    await Speech.stop();
+  } catch {}
+  updateProgress();
 }
 
 export async function seekToChunk(chunkIndex: number): Promise<void> {
@@ -374,7 +436,12 @@ export async function seekToChunk(chunkIndex: number): Promise<void> {
   } catch {}
   
   currentChunkIndex = chunkIndex;
+  currentChunkCharIndex = 0;
+  currentChunkTextOffset = 0;
+  overrideFirstChunk = null;
+  overrideFirstChunkOffset = 0;
   isPaused = false;
+  resolvePlayback();
   sessionId++;
   updateProgress();
   
@@ -421,15 +488,18 @@ export async function setPreferences(preferences: TTSPreferences): Promise<void>
         const remainingText = remainingWords.join(' ').trim();
         if (remainingText.length > 0) {
           overrideFirstChunk = remainingText;
+          overrideFirstChunkOffset = Math.max(0, chunkText.length - remainingText.length);
         }
       }
     }
   } catch (e) {
     // Fall back to restarting at the current chunk index
     overrideFirstChunk = null;
+    overrideFirstChunkOffset = 0;
   }
 
   // Restart playback at the computed chunk (or overridden substring) so new prefs apply immediately.
+  resolvePlayback();
   sessionId++;
   const sid = sessionId;
   try {

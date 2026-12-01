@@ -108,8 +108,8 @@ export default function Library() {
 
   if (loading) {
     return (
-      <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#007AFF" />
+      <View style={[styles.centerContainer, isDark && { backgroundColor: '#0B1220' }]}>
+        <ActivityIndicator size="large" color={isDark ? '#60A5FA' : '#007AFF'} />
       </View>
     );
   }

@@ -15,6 +15,17 @@ Deno.test('accepts valid image and story requests', () => {
   expect(validateAiRequest({ action: 'story', prompt: 'a moonlit forest', audienceMode: 'child' }).ok, 'story request rejected');
 });
 
+Deno.test('accepts short meaningful story ideas and rejects empty or meaningless prompts', () => {
+  for (const prompt of ['A rabbit who wants to fly', 'A brave little astronaut']) {
+    expect(validateAiRequest({ action: 'story', prompt, audienceMode: 'child' }).ok,
+      `short meaningful prompt rejected: ${prompt}`);
+  }
+  expect(!validateAiRequest({ action: 'story', prompt: '   ', audienceMode: 'adult' }).ok,
+    'empty prompt accepted');
+  expect(!validateAiRequest({ action: 'story', prompt: '!!!', audienceMode: 'adult' }).ok,
+    'meaningless punctuation accepted');
+});
+
 Deno.test('enforces the raw request size limit', () => {
   expect(isBodyWithinLimit('x'.repeat(MAX_REQUEST_BODY_BYTES)), 'limit-sized body rejected');
   expect(!isBodyWithinLimit('x'.repeat(MAX_REQUEST_BODY_BYTES + 1)), 'oversized body accepted');

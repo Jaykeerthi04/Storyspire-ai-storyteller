@@ -1,285 +1,173 @@
-# Storyspire - AI Storyteller
+# StorySpire — AI Storyteller
 
-A cross-platform mobile app that generates stories with AI-powered images and narration. Story text is generated using Google Gemini, while images are created via a multi-provider fallback chain: Pollinations.ai (primary, free), Google Gemini, and Stability AI (fallback). Built with React Native (Expo), Supabase, and Google Gemini API.
-
-**Repository**: https://github.com/Jaykeerthi04/storyspire-ai-storyteller
-## 📷 App Preview
-
-| Login | Home Toggle | AI Story Generation | Home |
-|---|---|---|---|
-| <img src="assets/login.png" width="200"> | <img src="assets/home-toggle.png" width="200"> | <img src="assets/story-generation.png" width="200"> | <img src="assets/home.png" width="200"> |
-
-| TTS Settings | Voice Selection | My Library | Profile |
-|---|---|---|---|
-| <img src="assets/tts-settings.png" width="200"> | <img src="assets/tts-settings-voice.png" width="200"> | <img src="assets/library.png" width="200"> | <img src="assets/profile.png" width="200"> |
-
-## 🚀 Key Highlights
-
-- 🔐 Secure authentication with Supabase Auth
-- 🎨 AI-powered story generation (Google Gemini) & multi-provider image generation (Pollinations → Gemini → Stability AI)
-- 🧒👨 Dual audience modes (Child / Adult toggle)
-- 🔊 Text-to-Speech narration with multiple voices
-- 📚 Persistent story library with favorites
-- 🌗 Dark / Light theme support
-- 🛡 Row Level Security (RLS) for user data isolation
+StorySpire is a cross-platform storybook app built with React Native and Expo. It helps readers create stories for children or adults, view AI-generated illustrations, save stories to a personal library, and listen with text-to-speech narration.
 
 ## Features
 
-- **Story Generation**: Generate creative, unique stories instantly with AI
-- **Dual Audience Modes**:
-  - **Child Mode**: Simple, short, fun stories optimized for ages 5-12
-  - **Adult Mode**: Detailed, creative stories for adults, writers, and creative professionals
-- **Text-to-Speech Narration**: Listen to your stories with natural-sounding voice narration (multiple voices available)
-- **User Authentication**: Secure sign up and login with email
-- **Story Library**: Save and manage all your generated stories
-- **Favorites**: Bookmark your favorite stories for quick access
-- **Profile Management**: Customize your profile, story preferences, and account settings
-- **AI-Generated Images**: Each story comes with a relevant, contextual AI-generated image powered by a resilient multi-provider fallback chain (Pollinations.ai → Google Gemini → Stability AI)
-- **Offline Access**: Stories are saved locally for offline reading
+- **AI story generation:** Turn a short idea into a complete story.
+- **Child and adult modes:** Choose the audience and corresponding story style.
+- **AI-generated illustrations:** Generate a cover illustration for a story.
+- **Story library:** Save, read, favorite, and delete stories.
+- **Text-to-speech narration:** Listen to story text with playback controls, including pause and resume, restart, and stop.
+- **English voice selection:** Choose from installed English voices; the selected voice preference is saved with the user profile.
+- **Light and dark themes:** Switch themes in the app.
+- **Authentication and profile:** Sign in with Supabase Auth and keep story data associated with the account.
 
-## Tech Stack
+## Technology
 
-- **Frontend**: React Native (Expo SDK)
-- **Backend**: Supabase (Database + Authentication)
-- **Storage**: Supabase Storage (story images stored in the `story-images` bucket, not in the database)
-- **AI**:
-  - Google Gemini API (Text Generation + fallback images)
-  - Pollinations.ai (Primary Image Generation)
-  - Stability AI (Image Fallback)
-- **Speech**: Expo Speech API (Text-to-Speech)
-- **Navigation**: Expo Router
-- **Icons**: Lucide React Native
+- **Mobile app:** React Native, Expo SDK 54, TypeScript, Expo Router
+- **Backend:** Supabase Auth, Postgres Database, and authenticated Edge Functions
+- **Story providers:** Gemini first, with OpenRouter as fallback
+- **Illustration providers:** Pollinations is the primary provider, followed by Gemini and Stability when configured
+- **Speech:** Expo Speech
 
-## Prerequisites
+Supabase Storage is part of the Supabase platform, but the current app stores the generated illustration value in the story's `image_url` field; the checked-in migrations do not create a Storage bucket.
 
-- Node.js 18+
-- npm or yarn
-- Supabase account + project
-- AI provider credentials configured as Supabase Edge Function secrets (Gemini and Pollinations; Stability optional)
-- Expo Go app (for mobile testing)
-- Optional: Supabase CLI for local development: `npm i -g supabase`
+## Architecture and security
 
-## Setup Instructions
+The app calls the `ai-generate` Supabase Edge Function with the signed-in user's session. Story and image provider credentials are configured as server-side Edge Function secrets; do not put them in the mobile app, `.env`, Expo config, or `EXPO_PUBLIC_` variables.
 
-### 1) Install dependencies
+The function verifies the caller's Supabase JWT, validates requests, and consumes an atomic per-user daily quota before provider calls. The checked-in database migrations enable Row Level Security for profiles and stories and restrict access to each user's own records. The quota migration grants authenticated users access to the quota RPC, not direct access to the quota table.
+
+## Setup
+
+### Prerequisites
+
+- Node.js and npm
+- A Supabase project
+- Gemini and OpenRouter API keys for story generation
+- A Pollinations API key for primary illustration generation
+- Expo Go for device testing, or an Android emulator/device
+- Supabase CLI via `npx` for database and Edge Function setup
+
+### 1. Clone and install
 
 ```bash
+git clone https://github.com/Jaykeerthi04/Storyspire-ai-storyteller.git
+cd Storyspire-ai-storyteller
 npm install
 ```
 
-### 2) Configure environment variables
+### 2. Configure the app's Supabase connection
 
-Create or edit `.env` at the project root:
+Copy `.env.example` to `.env` in the repository root and fill in the public URL and anon/publishable key from your Supabase project:
 
 ```env
-EXPO_PUBLIC_SUPABASE_URL=your_supabase_url
-EXPO_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-# AI provider credentials are configured as Supabase Edge Function secrets,
-# never as EXPO_PUBLIC_ variables. See the Edge Function deployment steps below.
+EXPO_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=your-anon-or-publishable-key
 ```
 
-Notes:
-- Names must start with `EXPO_PUBLIC_` to be bundled to the client.
-- After editing `.env`, restart with cache clear: `npx expo start -c`.
+These are client-side project connection values, not provider secrets. Never place a service-role key or AI provider key in `.env` or any `EXPO_PUBLIC_` variable. Keep `.env` local and do not commit real credentials.
 
-### 3) Database setup
+### 3. Apply the database migrations
 
-Migrations include:
-- `profiles` and `stories` tables with RLS enabled.
-- `story-images` Supabase Storage bucket with RLS policies for uploads and public read access.
-- Idempotent RLS policies for read/write.
-- `updated_at` triggers for both tables (idempotent).
-- `public.handle_new_user()` and the `auth.users` trigger `on_auth_user_created` to auto-create a profile on signup (guarded and safe to re-run).
+Link the Supabase CLI to your project and inspect its migration state:
 
-> **Important**: The `story-images` Supabase Storage bucket with RLS policies is required for image storage and display. It is created via the migration in `supabase/migrations/` and must be applied through the Supabase SQL Editor or `npx supabase db push` before image generation will work.
-
-Apply via Supabase CLI:
 ```bash
-# If needed: npx supabase login
-# If needed: npx supabase link --project-ref <your-ref>
+npx supabase login
+npx supabase link --project-ref your-project-ref
+npx supabase migration list
+```
+
+The migrations create the profiles and stories schema, profile creation trigger, TTS preference columns, and AI generation rate limits. Review `supabase/migrations/` and the migration list before applying them.
+
+**New-project migration note:** `20250101000001_add_tts_preferences_to_profiles.sql` is a legacy migration that assumes `profiles` already exists, while the checked-in profiles schema is created by a later migration. On a new project where that legacy migration has not run, mark it as applied before `db push`; the later TTS reconciliation migration adds the preference columns after `profiles` exists:
+
+```bash
+npx supabase migration repair 20250101000001 --status applied
+```
+
+Only use `migration repair` after confirming the target project has not already applied or recorded this migration. For an existing project, inspect `npx supabase migration list` and reconcile its migration history before changing it.
+
+After confirming the migration history is correct, apply the pending migrations:
+
+```bash
 npx supabase db push
-# If port 5432 is blocked, use the pooled DB URL from Dashboard:
-# npx supabase db push --db-url "postgresql://postgres:<PASSWORD>@<HOST>:5432/postgres"
 ```
 
-Or via Dashboard → SQL: run the SQL in `supabase/migrations/` in order.
+### 4. Configure Edge Function secrets
 
-### 3a) Configure secure AI generation
-
-The mobile app calls the authenticated `ai-generate` Edge Function. Keep provider
-credentials out of `.env`, Expo config, and EAS variables visible to the client.
+Set provider credentials in Supabase's function secrets. Use your own values in your terminal; the examples below are placeholders:
 
 ```bash
-supabase secrets set GEMINI_API_KEY=... OPENROUTER_API_KEY=... POLLINATIONS_API_KEY=...
-# Optional image fallback:
-supabase secrets set STABILITY_API_KEY=...
-# Only if Banana is used:
-supabase secrets set BANANA_API_URL=... BANANA_API_KEY=...
-supabase functions deploy ai-generate
+npx supabase secrets set GEMINI_API_KEY=your-gemini-key
+npx supabase secrets set OPENROUTER_API_KEY=your-openrouter-key
+npx supabase secrets set POLLINATIONS_API_KEY=your-pollinations-key
 ```
 
-Do not add a Supabase service-role key to the app or Edge Function for this flow.
-The function uses the caller's JWT and rejects unauthenticated requests.
+Gemini and OpenRouter are tried in that order for story generation. Pollinations is first for image generation; Gemini and Stability are image fallbacks when their keys are configured. To enable the Stability fallback, set `STABILITY_API_KEY` as a Supabase secret. Never commit actual keys or paste them into application configuration.
 
-### 4) Run the app
+### 5. Deploy the Edge Function
 
-#### Development Mode (Expo Go)
+```bash
+npx supabase functions deploy ai-generate
+```
+
+The function uses the caller's JWT and Supabase's configured project credentials; do not add a service-role key to the app or this function's client configuration.
+
+### 6. Start Expo
 
 ```bash
 npm run dev
 ```
 
-Then:
-- Scan the QR code with Expo Go app (iOS/Android)
-- Press `w` to open in web browser
-
-#### Build for Production (Web)
+Scan the Expo CLI QR code with Expo Go, or run the app using an available emulator workflow. For a web export:
 
 ```bash
 npm run build:web
 ```
 
-## Project Structure
+## Build an Android APK with EAS
 
+The checked-in `eas.json` defines a `preview` profile for internal distribution and an Android APK. The Expo config also contains the Android package identifier and EAS project ID.
+
+1. Install or invoke the EAS CLI and authenticate:
+
+   ```bash
+   npx eas-cli@latest login
+   ```
+
+2. Start the preview APK build:
+
+   ```bash
+   npx eas-cli@latest build --platform android --profile preview
+   ```
+
+3. Follow the build status and download instructions printed by EAS when the build completes.
+
+The preview profile is for internal distribution; it is not the Play Store production profile.
+
+## Tests and checks
+
+Run the available project checks:
+
+```bash
+npm run typecheck
+npm run lint
+npm run test:supabase
+node scripts/test-story-prompts.js
+node scripts/test-voice-picker.js
+node scripts/test-ai-provider-diagnostics.js
 ```
-├── app/
-│   ├── (tabs)/          # Tab navigation screens
-│   │   ├── index.tsx    # Home screen (story generation)
-│   │   ├── library.tsx  # Story library
-│   │   └── profile.tsx  # User profile
-│   ├── auth/            # Authentication screens
-│   │   ├── login.tsx
-│   │   └── register.tsx
-│   ├── story/           # Story detail screens
-│   │   └── [id].tsx     # Individual story view
-│   └── _layout.tsx      # Root layout
-├── contexts/
-│   └── AuthContext.tsx  # Authentication context
-├── lib/
-│   └── supabase.ts      # Supabase client
-├── services/
-│   ├── gemini.ts        # Gemini API integration
-│   └── tts.ts           # Text-to-Speech service
-└── types/
-    └── database.ts      # TypeScript types
-```
 
-## Usage
-
-### Creating a Story
-
-1. Sign up or log in to your account
-2. Go to the Home tab
-3. Select your audience mode (Child or Adult)
-4. Enter your story idea/prompt
-5. Tap "Generate Story"
-6. Wait for the AI to create your story
-7. View and listen to your story
-
-### Managing Stories
-
-- View all stories in the Library tab
-- Filter by "All Stories" or "Favorites"
-- Tap a story to read and listen
-- Mark stories as favorites with the heart icon
-- Delete stories with the trash icon
-
-### Profile Settings
-
-- Update your full name
-- Change preferred story mode
-- View account creation date
-- Sign out
-
-## API Configuration
-
-### Google Gemini API
-
-The app uses the Gemini 3 Flash Preview model (`gemini-3-flash-preview`) for story generation. The API is configured in `services/gemini.ts` with:
-
-- Temperature: 0.8 (for creative output)
-- Max tokens: 4096
-- Custom prompts based on audience mode
-
-### Supabase Configuration
-
-Authentication and database are managed through Supabase with:
-
-- Email/Password authentication
-- Row Level Security (RLS) policies
-- Real-time database updates
-- Secure user data storage
-
-## Free Tier Limitations
-
-- **Gemini API**: Free tier includes 60 requests per minute
-- **Supabase**: Free tier includes 500MB database, 1GB file storage, 2GB bandwidth
-- **Expo**: Unlimited for development
-
-## Known Limitations
-
-- **Free-Tier Image Providers**: Open image models (such as Pollinations.ai free tier) may occasionally render garbled text or watermarks in generated images — a known characteristic of open image generation models.
-- **Gemini Image Generation**: Gemini's own image generation model (`gemini-3.1-flash-image`) requires a billing-enabled Google Cloud project.
-
-## Security Features
-
-- Row Level Security (RLS) on all database tables
-- Secure authentication with Supabase
-- API keys stored in environment variables
-- User data isolation (users can only access their own data)
+`npm run test:supabase` checks the configured Supabase connection and requires the two `EXPO_PUBLIC_SUPABASE_*` variables in `.env`. The Node regression scripts run locally and do not deploy the Edge Function.
 
 ## Troubleshooting
 
-### Gemini API Errors
+- **Supabase connection or sign-in fails:** Confirm the project URL and anon/publishable key in `.env`, then restart Expo. Ensure the migrations have been applied.
+- **Story generation returns an error:** Confirm the `ai-generate` function is deployed, the user is signed in, and both `GEMINI_API_KEY` and `OPENROUTER_API_KEY` are set as function secrets. Check the Supabase Edge Function logs for sanitized provider diagnostics and provider configuration status.
+- **Image generation fails:** Confirm `POLLINATIONS_API_KEY` is configured. If using fallbacks, set the corresponding Gemini or Stability secret as well.
+- **APK build fails:** Verify EAS authentication and project access, then confirm the `preview` profile and Android package configuration in `eas.json` and `app.config.js`.
+- **Narration is unavailable or sounds different:** Available voices depend on the device's installed speech engines and English voices. Check device audio settings and install/configure an English system voice if none is available.
 
-If you see "Please set your Gemini API key":
-1. Verify your API key in `.env`
-2. Restart the Expo development server
-3. Clear cache: `expo start -c`
+## Repository layout
 
-### Supabase Connection Issues
-
-If authentication fails:
-1. Check your internet connection
-2. Verify Supabase credentials in `.env`
-3. Check Supabase dashboard for service status
-
-### Text-to-Speech Not Working
-
-- TTS only works on physical devices or emulators (not in web browser)
-- On iOS, ensure device is not in silent mode
-- Check device volume settings
-
-## Platform Support
-
-- **iOS**: Full support (requires Expo Go or dev build)
-- **Android**: Full support (requires Expo Go or dev build)
-- **Web**: Supported (TTS may have limited functionality)
-
-## Getting Help
-
-- Check the [Troubleshooting](#troubleshooting) section
-- Review Supabase documentation: https://supabase.com/docs
-- Google Gemini documentation: https://ai.google.dev/docs
-- Expo documentation: https://docs.expo.dev/
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request. For major changes, please open an issue first to discuss what you would like to change.
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-## License
-
-MIT
-
-## Credits
-
-- Built with [Expo](https://expo.dev/)
-- Powered by [Google Gemini AI](https://ai.google.dev/)
-- Backend by [Supabase](https://supabase.com/)
-- Stock photos from [Pexels](https://www.pexels.com/)
+```text
+app/                          Expo Router screens and routes
+contexts/                     Authentication and theme state
+lib/                          Supabase client and shared utilities
+services/                     AI function client, TTS, and app services
+supabase/functions/ai-generate/ Authenticated AI Edge Function
+supabase/migrations/          Database migrations
+scripts/                      Local validation and regression scripts
+```

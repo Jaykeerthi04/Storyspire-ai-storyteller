@@ -37,7 +37,7 @@ export function validateAiRequest(input: unknown): ValidationResult {
   }
 
   const prompt = body.prompt.trim();
-  if (!prompt || prompt.length > MAX_PROMPT_LENGTH) {
+  if (!prompt || !/[\p{L}\p{N}]/u.test(prompt) || prompt.length > MAX_PROMPT_LENGTH) {
     return { ok: false, message: 'Please provide a valid prompt.' };
   }
 

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 type Theme = 'light' | 'dark';
@@ -13,21 +13,35 @@ const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>('light');
+  const themeRef = useRef<Theme>('light');
+  const userChangedTheme = useRef(false);
 
   useEffect(() => {
-    // Load saved theme preference
-    AsyncStorage.getItem('theme').then((savedTheme) => {
-      if (savedTheme === 'dark' || savedTheme === 'light') {
-        setTheme(savedTheme);
-      }
-    });
+    let active = true;
+    AsyncStorage.getItem('theme')
+      .then((savedTheme) => {
+        if (!active || userChangedTheme.current) return;
+        if (savedTheme === 'dark' || savedTheme === 'light') {
+          themeRef.current = savedTheme;
+          setTheme(savedTheme);
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to load saved theme preference:', error);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const toggleTheme = () => {
-    setTheme((prev) => {
-      const newTheme = prev === 'light' ? 'dark' : 'light';
-      AsyncStorage.setItem('theme', newTheme);
-      return newTheme;
+    userChangedTheme.current = true;
+    const newTheme = themeRef.current === 'light' ? 'dark' : 'light';
+    themeRef.current = newTheme;
+    setTheme(newTheme);
+    AsyncStorage.setItem('theme', newTheme).catch((error) => {
+      console.error('Failed to save theme preference:', error);
     });
   };
 
