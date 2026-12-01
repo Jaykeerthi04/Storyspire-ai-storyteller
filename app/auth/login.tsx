@@ -107,7 +107,7 @@ export default function Login() {
           </TouchableOpacity>
 
           <View style={styles.footer}>
-            <Text style={[styles.footerText, isDark && { color: '#9CA3AF' }]}>Don't have an account? </Text>
+            <Text style={[styles.footerText, isDark && { color: '#9CA3AF' }]}>Don&apos;t have an account? </Text>
             <TouchableOpacity onPress={() => router.push('/auth/register')}>
               <Text style={[styles.link, isDark && { color: '#60A5FA' }]}>Sign Up</Text>
             </TouchableOpacity>

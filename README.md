@@ -56,6 +56,16 @@ StorySpire is a cross-platform storybook app built with React Native and Expo. I
 - **Light and dark themes:** Switch themes in the app.
 - **Authentication and profile:** Sign in with Supabase Auth and keep story data associated with the account.
 
+## Additional documentation
+
+- [Supabase setup](docs/SUPABASE_SETUP.md)
+- [Password reset setup](docs/PASSWORD_RESET_SETUP.md)
+- [Expo password reset guide](docs/EXPO_PASSWORD_RESET_GUIDE.md)
+- [Expo Go password reset setup](docs/EXPO_GO_PASSWORD_RESET.md)
+- [Password reset implementation note](docs/PASSWORD_RESET_FINAL.md)
+- [TTS resume implementation note](docs/TTS_RESUME_FIX.md)
+- [All additional guides](docs/README.md)
+
 ## Technology
 
 - **Mobile app:** React Native, Expo SDK 54, TypeScript, Expo Router

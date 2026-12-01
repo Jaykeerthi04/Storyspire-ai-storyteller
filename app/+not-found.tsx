@@ -13,7 +13,7 @@ export default function NotFoundScreen() {
         headerTintColor: isDark ? '#F3F4F6' : '#1C1C1E',
       }} />
       <View style={[styles.container, isDark && { backgroundColor: '#0B1220' }]}>
-        <Text style={[styles.text, isDark && { color: '#F3F4F6' }]}>This screen doesn't exist.</Text>
+        <Text style={[styles.text, isDark && { color: '#F3F4F6' }]}>This screen doesn&apos;t exist.</Text>
         <Link href="/" style={[styles.link, isDark && { color: '#60A5FA' }]}>
           <Text style={isDark ? { color: '#60A5FA' } : undefined}>Go to home screen!</Text>
         </Link>
