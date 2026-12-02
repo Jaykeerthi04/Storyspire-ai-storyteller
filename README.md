@@ -1,5 +1,7 @@
 # StorySpire — AI Storyteller
 
+![CI](https://github.com/Jaykeerthi04/Storyspire-ai-storyteller/actions/workflows/ci.yml/badge.svg)
+
 StorySpire is a cross-platform storybook app built with React Native and Expo. It helps readers create stories for children or adults, view AI-generated illustrations, save stories to a personal library, and listen with text-to-speech narration. Story generation uses Gemini first, with OpenRouter as a fallback. Pollinations AI is the primary illustration provider, with optional Gemini and Stability fallbacks when configured.
 
 **Repository**: https://github.com/Jaykeerthi04/storyspire-ai-storyteller
